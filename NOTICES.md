@@ -3,7 +3,7 @@
 El código y los aportes originales de lechuga, incluidos sus `.sp` e `.inc` propios, se distribuyen bajo `GPL-3.0-only`. El texto completo está en [LICENSE](LICENSE). Las siguientes atribuciones y condiciones corresponden al material incorporado o utilizado al compilar. Las rutas de los includes son relativas a `addons/sourcemod/scripting/include/`.
 
 - `colors.inc` conserva el crédito de Colored Chat Functions para exvel, Popoklopsi, Powerlord y Bara. La licencia de la copia usada en este proyecto queda pendiente de verificar.
-- `callvote_core.inc` conserva el aviso GPL v3, el crédito de AlliedModders y la excepción de enlace de su cabecera. `l4d2_commcore.inc` es una interfaz de [L4D2-CommSuite](https://github.com/AoC-Gamers/L4D2-CommSuite).
+- La versión anterior de `callvote_core.inc` se distribuyó con aviso GPL v3, crédito de AlliedModders y excepción de enlace en su cabecera. `l4d2_commcore.inc` es una interfaz de [L4D2-CommSuite](https://github.com/AoC-Gamers/L4D2-CommSuite).
 - `left4dhooks*.inc` conserva los créditos de Left 4 DHooks Direct y sus predecesores. Las cabeceras indican qué archivos usan GPL v3 o posterior y cuáles declaran GPL v3 con excepción de enlace.
 - `confogl.inc` corresponde al Confogl Team. Su cabecera declara GPL v3 y contiene la excepción de enlace con Source Engine y sus mods.
 - `localizer.inc` conserva el aviso GPL v3 o posterior y el copyright de Stanislav «Dragokas» Polshyn según su cabecera.

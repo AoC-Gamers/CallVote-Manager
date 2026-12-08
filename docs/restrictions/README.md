@@ -1,6 +1,6 @@
 # CallVote Bans
 
-Bans 2.1.1 y Admin Menu 1.1.0 consumen el contrato de `callvote_core` 3.0.0.
+Bans aplica las restricciones mediante `l4d2_votes`. Admin Menu consume la API de Bans.
 Bans aplica restricciones por tipo de votación; Admin Menu es su UI opcional.
 
 ## Alcance
@@ -99,9 +99,9 @@ Las conversiones offline usan `steamidtools.inc` y `steamidtools/commands.inc`. 
 
 ## Flujo
 
-- `CallVote_PreStart` es el punto de validacion del runtime
-- `CallVote_Blocked` permite observar rechazos desde el contrato comun del core
-- `CallVote_End` limpia el veto pendiente de su sesión; no modifica restricciones persistidas
+- `L4D2Votes_OnRequest_Pre` es el punto de validacion del runtime
+- `L4D2Votes_OnRequest_Post` permite observar rechazos desde el contrato comun del core
+- La resolución de la solicitud libera el veto pendiente asociado a su ID
 - los comandos administrativos usan un flujo unico para targets conectados e identidades offline
 - SQLite ejecuta mutaciones en el mismo hilo del plugin
 - MySQL ejecuta mutaciones y lecturas administrativas en forma asincrona
@@ -109,7 +109,7 @@ Las conversiones offline usan `steamidtools.inc` y `steamidtools/commands.inc`. 
 
 ```mermaid
 flowchart TD
-    A[CallVote_PreStart] --> B[Validar callerAccountId capturado por el Core]
+    A[L4D2Votes_OnRequest_Pre] --> B[Validar callerAccountId capturado por el Core]
     B --> C[Lookup autoritativo de restriccion]
     C --> D{Restriccion activa?}
     D -- Si --> E[Fijar bloqueo pendiente y rechazar]
@@ -152,6 +152,6 @@ flowchart TD
 
 ## Direccion
 
-`callvote_bans` debe mantenerse pequeno y estable. La logica de sanciones mas compleja, paneles avanzados y flujos mas ricos deberian crecer fuera de esta suite, consumiendo el core publico de `callvote_core`.
+`callvote_bans` debe mantenerse pequeno y estable. La logica de sanciones mas compleja, paneles avanzados y flujos mas ricos deberian crecer fuera de esta suite, consumiendo el contrato público de `l4d2_votes`.
 
 Consulta también el [límite de votekick](kick-limit.md).

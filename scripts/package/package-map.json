@@ -4,7 +4,7 @@
       "callvote": [
         "callvote_bans",
         "callvote_bans_adminmenu",
-        "callvote_core",
+        "l4d2_votes",
         "callvote_kicklimit",
         "callvote_manager",
         "callvote_sql"
@@ -23,21 +23,21 @@
           "files": [
             "callvote_bans.sp",
             "callvote_bans_adminmenu.sp",
-            "callvote_core.sp",
+            "l4d2_votes.sp",
             "callvote_kicklimit.sp",
             "callvote_manager.sp",
             "callvote_sql.sp"
           ],
           "dirs": [
             "callvote_bans",
-            "callvote_core",
+            "l4d2_votes",
             "callvote_manager",
             "callvote_sql"
           ],
           "include": {
             "files": [
               "callvote_bans.inc",
-              "callvote_core.inc",
+              "l4d2_votes.inc",
               "callvote_stock.inc"
             ]
           }
@@ -47,10 +47,14 @@
             "callvote_bans_adminmenu.phrases.txt",
             "callvote_bans.phrases.txt",
             "callvote_common.phrases.txt",
-            "callvote_core.phrases.txt",
             "callvote_kicklimit.phrases.txt",
             "callvote_manager.phrases.txt",
             "callvote_sql.phrases.txt"
+          ]
+        },
+        "gamedata": {
+          "files": [
+            "l4d2_votes.games.txt"
           ]
         }
       }

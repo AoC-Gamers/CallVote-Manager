@@ -4,7 +4,7 @@
 #include <sourcemod>
 #include <colors>
 #include <left4dhooks>
-#include <callvote_core>
+#include <l4d2_votes>
 #include <callvote_localizer>
 #include <language_manager>
 #include <campaign_manager>
@@ -41,6 +41,21 @@ ConVar
 	sv_vote_issue_change_mission_allowed,
 	z_difficulty;
 
+enum VoteRestrictionType
+{
+	VoteRestriction_None = 0,
+	VoteRestriction_InvalidCaller,
+	VoteRestriction_ClientState,
+	VoteRestriction_Cooldown,
+	VoteRestriction_ConVar,
+	VoteRestriction_GameMode,
+	VoteRestriction_SameState,
+	VoteRestriction_Immunity,
+	VoteRestriction_Team,
+	VoteRestriction_Target,
+	VoteRestriction_Plugin
+}
+
 Localizer g_loc;
 CallVoteLogger g_Log = null;
 int g_iFlagsAdmin;
@@ -70,13 +85,22 @@ enum struct ManagerRuntimeState
 
 ManagerRuntimeState g_Runtime;
 float g_fLastVote = -1.0;
-int g_iActiveSession;
-int g_iInitialYesCallerSerial;
-int g_iRejectedSession;
-int g_iRejectedCallerSerial;
-int g_iRejectedTargetSerial;
-int g_iRejectedCooldown;
-VoteRestrictionType g_RejectedRestriction;
+enum struct CVMRejection
+{
+	int requestId;
+	int callerSerial;
+	int targetSerial;
+	int cooldown;
+	VoteRestrictionType restriction;
+}
+
+enum struct CVMVoteProgress
+{
+	int voteId;
+	int initialYesCallerSerial;
+}
+
+ArrayList g_Rejections, g_VoteProgress;
 
 bool CVM_IsLiveClient(int client)
 {
@@ -89,23 +113,13 @@ bool CVM_MatchesSnapshotClient(int client, int accountId)
 		return false;
 	if (IsFakeClient(client))
 		return accountId == 0;
-	return accountId > 0 && GetSteamAccountID(client) == accountId;
-}
-
-void CVM_ClearRejection()
-{
-	g_iRejectedSession = 0;
-	g_iRejectedCallerSerial = 0;
-	g_iRejectedTargetSerial = 0;
-	g_iRejectedCooldown = 0;
-	g_RejectedRestriction = VoteRestriction_None;
+	return accountId != 0 && GetSteamAccountID(client) == accountId;
 }
 
 void CVM_ClearVoteState()
 {
-	g_iActiveSession = 0;
-	g_iInitialYesCallerSerial = 0;
-	CVM_ClearRejection();
+	g_VoteProgress.Clear();
+	g_Rejections.Clear();
 }
 
 methodmap CVMLog
@@ -140,7 +154,7 @@ public Plugin myinfo =
 {
 	name = "Call Vote Manager",
 	author = "lechuga",
-	description = "Default UX satellite for callvote_core",
+	description = "Policy and announcements for L4D2 Votes",
 	version = PLUGIN_VERSION,
 	url = "https://github.com/AoC-Gamers/CallVote-Manager"
 };
@@ -191,6 +205,8 @@ public void OnPluginStart()
 
 	g_cvarEnable.AddChangeHook(ConVarChanged_Enable);
 
+	g_Rejections = new ArrayList(sizeof(CVMRejection));
+	g_VoteProgress = new ArrayList(sizeof(CVMVoteProgress));
 	CallVoteAutoExecConfig(true, "callvote_manager");
 	g_fLastVote = -1.0;
 	CVM_ClearVoteState();
@@ -259,10 +275,16 @@ public void ConVarChanged_AdminImmunity(Handle hConVar, const char[] sOldValue, 
 	g_iFlagsAdmin = ReadFlagString(sTempAdmin);
 }
 
-public Action CallVote_PreStart(int sessionId, int client, int callerAccountId, TypeVotes voteType, int target, int targetAccountId, const char[] argument)
+public Action L4D2Votes_OnRequest_Pre(int requestId)
 {
-	CVM_ClearRejection();
 	if (!g_cvarEnable.BoolValue)
+		return Plugin_Continue;
+
+	int client, callerAccountId, target, targetAccountId, engineReason;
+	TypeVotes voteType;
+	char argument[128];
+	if (!L4D2Votes_GetRequest(requestId, client, callerAccountId, voteType, target, targetAccountId, argument, sizeof(argument), engineReason)
+		|| voteType == TypeVotes_Size)
 		return Plugin_Continue;
 
 	int cooldownSeconds;
@@ -274,46 +296,57 @@ public Action CallVote_PreStart(int sessionId, int client, int callerAccountId, 
 	if (restriction == VoteRestriction_None)
 		return Plugin_Continue;
 
-	g_iRejectedSession = sessionId;
-	g_iRejectedCallerSerial = CVM_IsLiveClient(client) ? GetClientSerial(client) : 0;
-	g_iRejectedTargetSerial = CVM_IsLiveClient(target) ? GetClientSerial(target) : 0;
-	g_iRejectedCooldown = cooldownSeconds;
-	g_RejectedRestriction = restriction;
-	CallVoteCore_SetPendingRestriction(restriction);
+	CVMRejection pending;
+	pending.requestId = requestId;
+	pending.callerSerial = CVM_IsLiveClient(client) ? GetClientSerial(client) : 0;
+	pending.targetSerial = CVM_IsLiveClient(target) ? GetClientSerial(target) : 0;
+	pending.cooldown = cooldownSeconds;
+	pending.restriction = restriction;
+	g_Rejections.PushArray(pending, sizeof(pending));
 	return Plugin_Handled;
 }
 
-public void CallVote_Blocked(int sessionId, int client, int callerAccountId, TypeVotes voteType, VoteRestrictionType restriction, int target, int targetAccountId, const char[] argument)
+public void L4D2Votes_OnRequest_Post(int requestId, L4D2VoteRequestResult result, int voteId)
 {
-	// Only present our own rule when it matches the core's canonical rejection.
-	if (g_cvarEnable.BoolValue && g_iRejectedSession == sessionId
-		&& g_RejectedRestriction == restriction && g_iRejectedCallerSerial != 0
-		&& GetClientFromSerial(g_iRejectedCallerSerial) == client && CVM_MatchesSnapshotClient(client, callerAccountId))
-	{
-		int feedbackTarget = g_iRejectedTargetSerial != 0 ? GetClientFromSerial(g_iRejectedTargetSerial) : 0;
-		if (!CVM_MatchesSnapshotClient(feedbackTarget, targetAccountId))
-			feedbackTarget = 0;
-		SendRestrictionFeedback(client, restriction, voteType, feedbackTarget, g_iRejectedCooldown);
-	}
-	if (g_iRejectedSession == sessionId)
-		CVM_ClearRejection();
+	int index = g_Rejections.FindValue(requestId);
+	if (index < 0)
+		return;
+
+	CVMRejection pending;
+	g_Rejections.GetArray(index, pending, sizeof(pending));
+	g_Rejections.Erase(index);
+	if (!g_cvarEnable.BoolValue || result != L4D2VoteRequest_BlockedByPlugin || pending.callerSerial == 0)
+		return;
+
+	int client, callerAccountId, target, targetAccountId, engineReason;
+	TypeVotes voteType;
+	char argument[128];
+	if (!L4D2Votes_GetRequest(requestId, client, callerAccountId, voteType, target, targetAccountId, argument, sizeof(argument), engineReason)
+		|| GetClientFromSerial(pending.callerSerial) != client || !CVM_MatchesSnapshotClient(client, callerAccountId))
+		return;
+
+	int feedbackTarget = pending.targetSerial != 0 ? GetClientFromSerial(pending.targetSerial) : 0;
+	if (!CVM_MatchesSnapshotClient(feedbackTarget, targetAccountId))
+		feedbackTarget = 0;
+	SendRestrictionFeedback(client, pending.restriction, voteType, feedbackTarget, pending.cooldown);
 }
 
-public void CallVote_Start(int sessionId)
+public void L4D2Votes_OnStarted_Post(int sessionId, int requestId)
 {
 	if (!g_cvarEnable.BoolValue)
 		return;
 
-	int callerClient, callerAccountId, targetClient, targetAccountId;
+	int callerClient, callerAccountId, targetClient, targetAccountId, team;
 	TypeVotes voteType;
 	char argument[64];
-	if (!CallVoteCore_GetSessionInfo(sessionId, callerClient, callerAccountId, voteType, targetClient, targetAccountId, argument, sizeof(argument)))
+	if (!L4D2Votes_GetVote(sessionId, requestId, callerClient, callerAccountId, voteType, targetClient, targetAccountId, argument, sizeof(argument), team))
 		return;
 
 	g_fLastVote = GetEngineTime();
-	g_iActiveSession = sessionId;
-	g_iInitialYesCallerSerial = CVM_MatchesSnapshotClient(callerClient, callerAccountId) ? GetClientSerial(callerClient) : 0;
-	CVM_ClearRejection();
+	CVMVoteProgress progress;
+	progress.voteId = sessionId;
+	progress.initialYesCallerSerial = CVM_MatchesSnapshotClient(callerClient, callerAccountId) ? GetClientSerial(callerClient) : 0;
+	g_VoteProgress.PushArray(progress, sizeof(progress));
 
 	if (!g_cvarAnnouncer.BoolValue || !CVM_MatchesSnapshotClient(callerClient, callerAccountId))
 		return;
@@ -334,22 +367,26 @@ public void CallVote_Start(int sessionId)
 	}
 }
 
-public void CallVote_BallotCast(int sessionId, int client, int accountId, bool votedYes, int team)
+public void L4D2Votes_OnBallot_Post(int sessionId, int client, int accountId, L4D2VoteChoice choice)
 {
-	if (!g_cvarEnable.BoolValue || g_iActiveSession != sessionId || !CVM_MatchesSnapshotClient(client, accountId))
+	int index = g_VoteProgress.FindValue(sessionId);
+	if (!g_cvarEnable.BoolValue || index < 0 || !CVM_MatchesSnapshotClient(client, accountId))
 		return;
 
-	// The engine initially votes Yes for the caller; the announcement covers it.
-	// Consume it even with progress disabled, so a later toggle cannot hide a ballot.
-	if (votedYes && g_iInitialYesCallerSerial != 0 && GetClientSerial(client) == g_iInitialYesCallerSerial)
+	CVMVoteProgress progress;
+	g_VoteProgress.GetArray(index, progress, sizeof(progress));
+	bool votedYes = choice == L4D2VoteChoice_Yes;
+	// The engine's initial Yes is covered by the announcement, even when progress is disabled.
+	if (votedYes && progress.initialYesCallerSerial != 0 && GetClientSerial(client) == progress.initialYesCallerSerial)
 	{
-		g_iInitialYesCallerSerial = 0;
+		progress.initialYesCallerSerial = 0;
+		g_VoteProgress.SetArray(index, progress, sizeof(progress));
 		return;
 	}
 	if (!g_cvarProgress.BoolValue)
 		return;
 
-	// Forward team is vote scope; the displayed team belongs to the live voter.
+	// The displayed team belongs to the live voter.
 	L4DTeam voterTeam = L4D_GetClientTeam(client);
 	char teamName[64];
 	bool anonymous = g_cvarProgressAnonymous.BoolValue;
@@ -375,15 +412,11 @@ public void CallVote_BallotCast(int sessionId, int client, int accountId, bool v
 	}
 }
 
-public void CallVote_End(int sessionId, CallVoteEndReason result, int yesCount, int noCount, int potentialVotes)
+public void L4D2Votes_OnEnded_Post(int sessionId, L4D2VoteResult result, int yesCount, int noCount, int potentialVotes)
 {
-	if (g_iActiveSession == sessionId)
-	{
-		g_iActiveSession = 0;
-		g_iInitialYesCallerSerial = 0;
-	}
-	if (g_iRejectedSession == sessionId)
-		CVM_ClearRejection();
+	int index = g_VoteProgress.FindValue(sessionId);
+	if (index >= 0)
+		g_VoteProgress.Erase(index);
 }
 
 bool HasAdminFlags(int client, int flags = 0)
@@ -414,6 +447,4 @@ bool CanKick(int client)
 
 public void OnClientDisconnect(int client)
 {
-	if (g_iInitialYesCallerSerial != 0 && GetClientFromSerial(g_iInitialYesCallerSerial) == client)
-		g_iInitialYesCallerSerial = 0;
 }

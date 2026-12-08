@@ -182,10 +182,10 @@ void RecordSQLVote(int sessionId)
 	if (!g_cvarRegLogSQL.IntValue)
 		return;
 
-	int caller, callerAccountId, target, targetAccountId;
+	int requestId, caller, callerAccountId, target, targetAccountId, team;
 	TypeVotes type;
 	char argument[64];
-	if (!CallVoteCore_GetSessionInfo(sessionId, caller, callerAccountId, type, target, targetAccountId, argument, sizeof(argument)))
+	if (!L4D2Votes_GetVote(sessionId, requestId, caller, callerAccountId, type, target, targetAccountId, argument, sizeof(argument), team))
 		return;
 	if (!(g_cvarRegLogSQL.IntValue & view_as<int>(GetVoteFlag(type))))
 		return;
@@ -194,7 +194,7 @@ void RecordSQLVote(int sessionId)
 		LogError("[CallVote SQL] event=vote_not_recorded session=%d reason=database_not_ready", sessionId);
 		return;
 	}
-	if (callerAccountId <= 0)
+	if (callerAccountId == 0)
 	{
 		LogError("[CallVote SQL] event=identity_unavailable session=%d", sessionId);
 		return;
@@ -204,7 +204,7 @@ void RecordSQLVote(int sessionId)
 	if (g_SQLDriver == SQL_MySQL)
 	{
 		if (!SteamIDTools_AccountIDToSteamID64(callerAccountId, callerSteamID64, sizeof(callerSteamID64))
-			|| (targetAccountId > 0 && !SteamIDTools_AccountIDToSteamID64(targetAccountId, targetSteamID64, sizeof(targetSteamID64))))
+			|| (targetAccountId != 0 && !SteamIDTools_AccountIDToSteamID64(targetAccountId, targetSteamID64, sizeof(targetSteamID64))))
 		{
 			LogError("[CallVote SQL] event=identity_conversion_failed session=%d", sessionId);
 			return;

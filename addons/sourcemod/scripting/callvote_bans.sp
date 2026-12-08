@@ -9,7 +9,7 @@
 #include <steamidtools/commands>
 
 #undef REQUIRE_PLUGIN
-#include <callvote_core>
+#include <l4d2_votes>
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_VERSION	 "2.1.1"
@@ -201,7 +201,7 @@ public Plugin myinfo =
 
 static void CVB_RefreshLibraryState()
 {
-	g_bCallVoteCoreLibrary = LibraryExists(CALLVOTECORE_LIBRARY);
+	g_bCallVoteCoreLibrary = LibraryExists(L4D2VOTES_LIBRARY);
 }
 
 /*****************************************************************
@@ -236,7 +236,7 @@ public void OnAllPluginsLoaded()
 
 public void OnLibraryRemoved(const char[] sName)
 {
-	if (StrEqual(sName, CALLVOTECORE_LIBRARY))
+	if (StrEqual(sName, L4D2VOTES_LIBRARY))
 	{
 		g_bCallVoteCoreLibrary = false;
 		CVB_ClearVoteBlock();
@@ -245,12 +245,13 @@ public void OnLibraryRemoved(const char[] sName)
 
 public void OnLibraryAdded(const char[] sName)
 {
-	if (StrEqual(sName, CALLVOTECORE_LIBRARY))
+	if (StrEqual(sName, L4D2VOTES_LIBRARY))
 		g_bCallVoteCoreLibrary = true;
 }
 
 public void OnPluginStart()
 {
+	g_VoteBlocks = new ArrayList(sizeof(CVBVoteBlockState));
 	g_loc = new Localizer();
 
 	LoadTranslations("callvote_bans.phrases");

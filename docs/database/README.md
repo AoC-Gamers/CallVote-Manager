@@ -1,13 +1,13 @@
 # Satelite SQL de votaciones
 
-`callvote_sql` es opcional y requiere `callvote_core`. Es dueño de la conexion,
+`callvote_sql` es opcional y requiere `l4d2_votes`. Es dueño de la conexion,
 esquema SQLite, consultas, comandos administrativos y persistencia en
 `callvote_log`. No expone biblioteca ni natives propios porque no ofrece una
 API de runtime a otros plugins.
 
 ## Registro
 
-Consume exclusivamente `CallVote_Start` y consulta la instantanea publica del
+Consume exclusivamente `L4D2Votes_OnStarted_Post` y consulta la instantanea publica del
 core. Registra una fila por votacion confirmada, con fecha de inicio, tipo,
 AccountID del iniciador y del objetivo. MySQL conserva tambien los SteamID64
 derivados localmente de los AccountID capturados; SQLite mantiene el esquema
@@ -84,7 +84,7 @@ El vaciado exige el argumento `confirm`.
 
 ## Cambio de ownership
 
-Instalar `callvote_core` 3.0.0 y, si se necesita persistencia, `callvote_sql` 1.0.1
+Instalar `l4d2_votes` y, si se necesita persistencia, el `callvote_sql` de la misma versión de la suite
 con sus traducciones. Trasladar los valores de `sm_cvc_sql_log_flags` y
 `sm_cvc_sql_config` a `sm_cvs_log_flags` y `sm_cvs_config` en la configuracion del
 satelite. Retirar las lineas SQL antiguas del archivo de configuracion del core.

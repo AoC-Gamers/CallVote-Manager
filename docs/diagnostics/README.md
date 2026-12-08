@@ -1,7 +1,10 @@
 # Diagnostico de votaciones L4D2
 
+La [sonda del controlador](native-vote-probe.md) contrasta las señales del
+juego con las llamadas al controlador para un perfil Linux x86.
+
 `callvote_testing.sp` es un observador para pruebas privadas. Requiere
-`callvote_core.smx`, no bloquea comandos ni modifica votos y queda fuera del
+`callvote/l4d2_votes.smx`, no bloquea comandos ni modifica votos y queda fuera del
 bundle publico. No agrega historial al core ni depende de una base SQL.
 
 ## Cobertura
@@ -14,9 +17,9 @@ bundle publico. No agrega historial al core ni depende de una base SQL.
   F1/F2 puede enviar `Vote Yes/No` sin votacion: si el controlador esta inactivo
   se registra una sola linea con `attempt_only=1 engine_vote_active=0`, sin
   capturas diferidas. -1 significa que no se pudo consultar el controlador.
-  Solo `CallVote_BallotCast` representa un voto observado por el core.
-- Forwards: `CallVote_PreStart`, `CallVote_PreExecute`, `CallVote_Start`,
-  `CallVote_Blocked`, `CallVote_BallotCast` y `CallVote_End`.
+  Solo `L4D2Votes_OnBallot_Post` representa un voto observado por el core.
+- Forwards: `L4D2Votes_OnRequest_Pre`, `L4D2Votes_OnRequest_Post`,
+  `L4D2Votes_OnStarted_Post`, `L4D2Votes_OnBallot_Post` y `L4D2Votes_OnEnded_Post`.
 - Estado de `vote_controller`: indice activo, votos si/no, votos potenciales y
   equipo habilitado, con origen `send` o `data` de cada propiedad.
 - ConVars del motor y controles de los plugins de votacion, solo lectura.
@@ -28,19 +31,18 @@ llegar al listener. Un evento declarado no garantiza que el motor lo emita.
 
 Cada linea incluye secuencia local, tick, tiempo del motor, Unix timestamp,
 mapa, fuente y la sesion que el core tiene activa en ese instante. Los forwards
-incluyen ademas su `forward_session` explicita: no asumir que siempre coincide
-con la sesion activa, especialmente con callbacks diferidos.
+incluyen su `request_id` o `vote_id`. Los callbacks diferidos pueden referirse a un voto que ya terminó.
 
 Los campos enteros y cadenas ausentes se muestran como `<absent>`; los valores
 vacios y cero se conservan. `vote_ended` no se interpreta automaticamente como
 aprobado o rechazado. `core_result` refleja la interpretacion del core, que debe
 contrastarse con las señales del motor.
 
-`CallVote_BallotCast` registra la decision y `voter_accountid` capturado por el
+`L4D2Votes_OnBallot_Post` registra la decision y `voter_accountid` capturado por el
 core, además de datos del cliente cuando su identidad conectada sigue
 coincidiendo. Un client 0 o un slot reutilizado no reemplaza el AccountID observado. Para verificar el contrato, comprobar que cada sesion tenga un
-solo `CallVote_Start` antes del primer `CallVote_BallotCast` y un solo
-`CallVote_End` con el resultado y conteos observados.
+solo `L4D2Votes_OnStarted_Post` antes del primer `L4D2Votes_OnBallot_Post` y un solo
+`L4D2Votes_OnEnded_Post` con el resultado y conteos observados.
 
 `VoteRegistered` registra la decision y la identidad de cada destinatario:
 client, userid, AccountID y SteamID64 cuando estan disponibles. Los indices
@@ -147,21 +149,16 @@ necesita modificar `sm_cv_log_mode`.
 
 Conservar la secuencia completa de cada caso, version del servidor, modo y lista
 de plugins cargados. Comparar votos individuales con `vote_changed` y comparar
-`CallVote_End` con `VotePass/Fail`. No fabricar abstenciones, votos automaticos ni
+`L4D2Votes_OnEnded_Post` con `VotePass/Fail`. No fabricar abstenciones, votos automaticos ni
 resultados cuando no existe evidencia suficiente.
 
 ## Comprobaciones de intervencion y SQL
 
-Al cambiar los hooks de decision, verificar con dos consumidores controlados:
-continuar, vetar con y sin motivo, dos vetos con motivos distintos, motivo de un
-consumidor que permite continuar, `Stop`, veto en `PreExecute`, liberacion del
-contexto de callback y rechazo de solicitudes anidadas. Repetir con el orden de
-carga invertido. Un motivo informado por quien permite no debe atribuirse a
-quien veta. Los observers del core deben registrar `Blocked` seguido de un solo
-`End`, sin inicio del motor.
-
-Desde el tester 2.3.2, `Start`, `Blocked` y `End` tambien muestran estado y motivo
-mediante `CallVoteCore_GetSessionState`; requiere core 3.0.0 y la firma de cinco argumentos de `BallotCast`.
+Al cambiar los hooks de decisión, verifica el orden de evaluación con dos
+consumidores controlados. Invierte el orden de carga y confirma que el primer
+veto detenga la evaluación. Una solicitud vetada tiene un
+`OnRequest_Post(BlockedByPlugin)` con `vote_id=0`. Repite dos solicitudes en
+el mismo frame para comprobar que el motivo propio siga asociado a su ID.
 
 El satelite SQL debe probarse con una base aislada: creacion asincrona de tabla e
 indices, una fila por inicio confirmado, flags apagados, identidad congelada,

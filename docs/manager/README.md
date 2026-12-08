@@ -1,34 +1,29 @@
 # CallVote Manager
 
-Satélite opcional de política y mensajes sobre `callvote_core` 3.0.0.
+Satélite opcional de política y mensajes sobre `l4d2_votes`.
 Manager 2.2.1 no mantiene historial, no escribe SQL y no produce el lifecycle.
-El contrato compartido pertenece a [`callvote_core.inc`](../../addons/sourcemod/scripting/include/callvote_core.inc).
+El contrato compartido pertenece a [`l4d2_votes.inc`](../../addons/sourcemod/scripting/include/l4d2_votes.inc).
 
 ## Flujo
 
 | Callback del core | Responsabilidad de Manager |
 |---|---|
-| `CallVote_PreStart` | Evaluar reglas, proponer un motivo y vetar con `Plugin_Handled` si corresponde. |
-| `CallVote_Blocked` | Dar feedback cuando el motivo final coincide con la regla que Manager vetó en esa sesión. |
-| `CallVote_Start` | Registrar el inicio confirmado, preparar el progreso y anunciar la votación. |
-| `CallVote_BallotCast` | Presentar respuestas observadas del motor dentro de la sesión confirmada. |
-| `CallVote_End` | Liberar el contexto de esa sesión, incluso si terminó bloqueada o sin inicio. |
+| `L4D2Votes_OnRequest_Pre` | Evaluar reglas, guardar el motivo local y vetar con `Plugin_Handled` si corresponde. |
+| `L4D2Votes_OnRequest_Post` | Dar feedback para un veto propio asociado al ID de solicitud. |
+| `L4D2Votes_OnStarted_Post` | Registrar el inicio confirmado, preparar el progreso y anunciar la votación. |
+| `L4D2Votes_OnBallot_Post` | Presentar respuestas observadas del motor dentro de la sesión confirmada. |
+| `L4D2Votes_OnEnded_Post` | Liberar el contexto del voto confirmado. |
 
-Manager no escucha `vote_cast_yes/no` directamente ni utiliza `PreExecute` para
-anticipar un inicio. Un intento rechazado por el motor no genera anuncios ni
-inicia el cooldown propio. El core evalúa todos los consumidores y conserva el
-motivo del primer veto real; Manager no envía feedback antes de esa decisión.
-El contrato publica el motivo, no el autor del veto: si otro consumidor propone
-el mismo motivo, Manager sólo sabe que coincide con su propia regla.
+Manager usa el inicio confirmado para anunciar el voto y activar su cooldown.
+El Core termina la evaluación con el primer veto. Manager muestra su motivo
+cuando recibe el resultado de la solicitud que vetó.
 
-El primer Yes del iniciador se omite del progreso porque el motor lo emite
-inicialmente y el anuncio ya presenta al iniciador. La omisión se consume aunque
-el progreso esté desactivado; no altera los conteos del core. El No inicial del
-objetivo de un kick se presenta como cualquier otro voto observado. El `team`
-del forward identifica el alcance de la votación; la etiqueta del mensaje se
-obtiene del equipo actual del votante, validando antes el AccountID recibido en el
-forward contra el cliente conectado. Los mensajes siguen llegando a todos los
-jugadores humanos, como en la experiencia anterior.
+El primer sí del iniciador se omite del progreso porque el anuncio ya lo
+presenta. La omisión también se aplica con el progreso desactivado y conserva
+el conteo del Core. El no inicial del objetivo de un kick se presenta como
+cualquier otra papeleta observada. Manager valida el AccountID del votante y
+usa el equipo actual del cliente conectado para el mensaje. Los mensajes
+llegan a todos los jugadores humanos.
 
 ## Política
 

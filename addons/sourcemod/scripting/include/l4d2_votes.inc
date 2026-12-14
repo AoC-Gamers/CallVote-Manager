@@ -56,7 +56,7 @@ native int L4D2Votes_FindNextActiveVote(int afterVoteId = 0);
 public SharedPlugin __pl_l4d2_votes =
 {
 	name = L4D2VOTES_LIBRARY,
-	file = "callvote/l4d2_votes.smx",
+	file = "callvote/callvote_core.smx",
 #if defined REQUIRE_PLUGIN
 	required = 1,
 #else

@@ -253,7 +253,7 @@ bool ShouldVetoRequest(int requestId)
 		{
 			char filename[PLATFORM_MAX_PATH];
 			GetPluginFilename(consumer, filename, sizeof(filename));
-			LogError("[L4D2 Votes] Pre callback failed in %s (error %d)", filename, error);
+			LogError("[Call Vote Core] Pre callback failed in %s (error %d)", filename, error);
 		}
 		if (error != SP_ERROR_NONE || action >= Plugin_Handled)
 		{

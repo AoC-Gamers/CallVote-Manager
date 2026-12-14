@@ -12,7 +12,7 @@ Suite SourceMod para gestionar votaciones en Left 4 Dead 2. El [core](docs/votin
 ## Instalación
 
 Extrae el ZIP de [GitHub Releases](https://github.com/AoC-Gamers/CallVote-Manager/releases) en `left4dead2/` y conserva `addons/sourcemod/plugins/callvote/`.
-Instala `l4d2_votes.smx` con su gamedata y carga los módulos que necesites. Consulta el [índice de documentación](docs/README.md)
+Instala `callvote_core.smx` con `l4d2_votes.games.txt` y carga los módulos que necesites. Si instalaste `l4d2_votes.smx`, retíralo para evitar cargar dos proveedores. Consulta el [índice de documentación](docs/README.md)
 para configurar cada componente o diagnosticar votaciones.
 
 ## Licencia

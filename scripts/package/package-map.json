@@ -4,7 +4,7 @@
       "callvote": [
         "callvote_bans",
         "callvote_bans_adminmenu",
-        "l4d2_votes",
+        "callvote_core",
         "callvote_kicklimit",
         "callvote_manager",
         "callvote_sql"
@@ -23,14 +23,14 @@
           "files": [
             "callvote_bans.sp",
             "callvote_bans_adminmenu.sp",
-            "l4d2_votes.sp",
+            "callvote_core.sp",
             "callvote_kicklimit.sp",
             "callvote_manager.sp",
             "callvote_sql.sp"
           ],
           "dirs": [
             "callvote_bans",
-            "l4d2_votes",
+            "callvote_core",
             "callvote_manager",
             "callvote_sql"
           ],

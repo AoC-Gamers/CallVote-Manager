@@ -154,7 +154,7 @@ public Plugin myinfo =
 {
 	name = "Call Vote Manager",
 	author = "lechuga",
-	description = "Policy and announcements for L4D2 Votes",
+	description = "Policy and announcements for Call Vote Core",
 	version = PLUGIN_VERSION,
 	url = "https://github.com/AoC-Gamers/CallVote-Manager"
 };

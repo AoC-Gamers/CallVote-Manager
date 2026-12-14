@@ -2,7 +2,7 @@
 
 `callvote/callvote_core.smx` usa DHooks para consultar el controlador de
 votaciones del juego. La API pública está en
-[`l4d2_votes.inc`](../../addons/sourcemod/scripting/include/l4d2_votes.inc).
+[`callvote_core.inc`](../../addons/sourcemod/scripting/include/callvote_core.inc).
 
 | Forward | Uso |
 | --- | --- |

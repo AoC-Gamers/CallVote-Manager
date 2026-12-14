@@ -37,7 +37,7 @@
           "include": {
             "files": [
               "callvote_bans.inc",
-              "l4d2_votes.inc",
+              "callvote_core.inc",
               "callvote_stock.inc"
             ]
           }

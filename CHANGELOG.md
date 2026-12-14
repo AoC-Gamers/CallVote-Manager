@@ -10,6 +10,8 @@
 
 - Call Vote Core vuelve a distribuirse como `callvote/callvote_core.smx` con
   `lechuga` como autor. Retira `l4d2_votes.smx` si instalaste esa versión.
+- El include público vuelve a llamarse `callvote_core.inc`. Para recompilar
+  los consumidores, usa `#include <callvote_core>`.
 - La API `l4d2_votes` distingue la solicitud del voto confirmado. Actualiza
   los consumidores junto con el proveedor y su gamedata.
 

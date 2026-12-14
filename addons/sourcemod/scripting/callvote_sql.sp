@@ -3,7 +3,7 @@
 
 #include <sourcemod>
 #include <colors>
-#include <callvote_core>
+#include <l4d2_votes>
 #include <steamidtools>
 
 #define PLUGIN_VERSION "1.0.1"
@@ -109,7 +109,7 @@ public void OnPluginEnd()
 	OnPluginEnd_SQL();
 }
 
-public void CallVote_Start(int sessionId)
+public void L4D2Votes_OnStarted_Post(int sessionId, int requestId)
 {
 	RecordSQLVote(sessionId);
 }

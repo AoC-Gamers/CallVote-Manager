@@ -7,7 +7,7 @@
 #include <steamidtools/commands>
 
 #undef REQUIRE_PLUGIN
-#include <callvote_core>
+#include <l4d2_votes>
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_VERSION "1.6.0"
@@ -52,12 +52,12 @@ enum struct RuntimeState
 
 	void DetectLibraries()
 	{
-		this.hasCore = LibraryExists(CALLVOTECORE_LIBRARY);
+		this.hasCore = LibraryExists(L4D2VOTES_LIBRARY);
 	}
 
 	void SetLibraryAvailability(const char[] name, bool available)
 	{
-		if (StrEqual(name, CALLVOTECORE_LIBRARY))
+		if (StrEqual(name, L4D2VOTES_LIBRARY))
 			this.hasCore = available;
 	}
 }
@@ -944,7 +944,7 @@ public void OnAllPluginsLoaded()
 
 public void OnLibraryRemoved(const char[] name)
 {
-	if (StrEqual(name, CALLVOTECORE_LIBRARY))
+	if (StrEqual(name, L4D2VOTES_LIBRARY))
 	{
 		g_Runtime.SetLibraryAvailability(name, false);
 		g_bCoreRemovedCleanup = true;
@@ -953,7 +953,7 @@ public void OnLibraryRemoved(const char[] name)
 
 public void OnLibraryAdded(const char[] name)
 {
-	if (StrEqual(name, CALLVOTECORE_LIBRARY))
+	if (StrEqual(name, L4D2VOTES_LIBRARY))
 	{
 		g_Runtime.SetLibraryAvailability(name, true);
 		g_bReconcilePending = true;
@@ -1094,24 +1094,29 @@ Action Command_KickShow(int client, int args)
 	return Plugin_Handled;
 }
 
-public Action CallVote_PreStart(int sessionId, int client, int callerAccountId, TypeVotes voteType, int target, int targetAccountId, const char[] argument)
+public Action L4D2Votes_OnRequest_Pre(int sessionId)
 {
-	if (!g_cvarEnable.BoolValue || !g_Runtime.hasCore || voteType != Kick)
+	if (!g_cvarEnable.BoolValue)
+		return Plugin_Continue;
+
+	int client, callerAccountId, target, targetAccountId, engineReason;
+	TypeVotes voteType;
+	char argument[128];
+	if (!L4D2Votes_GetRequest(sessionId, client, callerAccountId, voteType, target, targetAccountId,
+		argument, sizeof(argument), engineReason) || voteType != Kick)
 		return Plugin_Continue;
 	int count;
 	if (!TryGetKickCount(client, callerAccountId, count))
 	{
-		CallVoteCore_SetPendingRestriction(VoteRestriction_Plugin);
 		if (IsLiveIdentity(client, callerAccountId))
 			CPrintToChat(client, "%t %t", "Tag", IsKickCountLoadPending(client, callerAccountId) ? "KickDataPending" : "KickDataUnavailable");
 		return Plugin_Handled;
 	}
 	if (IsLiveIdentity(client, callerAccountId))
-		CVKLLogMessage(false, "[CallVote_PreStart] Session:%d CallerAID:%d TargetAID:%d Kicks:%d/%d Arg:%s", sessionId, callerAccountId, targetAccountId, count, g_cvarKickLimit.IntValue, argument);
+		CVKLLogMessage(false, "[L4D2Votes_OnRequest_Pre] Request:%d CallerAID:%d TargetAID:%d Kicks:%d/%d Arg:%s", sessionId, callerAccountId, targetAccountId, count, g_cvarKickLimit.IntValue, argument);
 	SetSessionKickCountSnapshot(sessionId, count);
 	if (g_cvarKickLimit.IntValue <= count)
 	{
-		CallVoteCore_SetPendingRestriction(VoteRestriction_Plugin);
 		if (IsLiveIdentity(client, callerAccountId))
 		{
 			char buffer[128];
@@ -1159,16 +1164,17 @@ bool IsKickCountLoadPending(int client, int accountId)
 	return client > 0 && client <= MaxClients && g_Players[client].AccountID == accountId && g_Players[client].LoadState == KickCount_Pending;
 }
 
-public void CallVote_End(int sessionId, CallVoteEndReason result, int yesCount, int noCount, int potentialVotes)
+public void L4D2Votes_OnEnded_Post(int voteId, L4D2VoteResult result, int yesCount, int noCount, int potentialVotes)
 {
 	if (!g_cvarEnable.BoolValue || !g_Runtime.hasCore)
 		return;
-	int callerClient, callerAccountId, targetClient, targetAccountId;
+	int sessionId, callerClient, callerAccountId, targetClient, targetAccountId, team;
 	TypeVotes voteType;
 	char argument[64];
-	if (!CallVoteCore_GetSessionInfo(sessionId, callerClient, callerAccountId, voteType, targetClient, targetAccountId, argument, sizeof(argument)) || voteType != Kick)
+	if (!L4D2Votes_GetVote(voteId, sessionId, callerClient, callerAccountId, voteType, targetClient, targetAccountId,
+		argument, sizeof(argument), team) || voteType != Kick || sessionId == 0)
 		return;
-	if (result != CallVoteEnd_Passed)
+	if (result != L4D2Vote_Passed)
 	{
 		ClearSessionKickCountSnapshot(sessionId);
 		return;
@@ -1185,7 +1191,7 @@ public void CallVote_End(int sessionId, CallVoteEndReason result, int yesCount, 
 	char callerSteamId2[MAX_AUTHID_LENGTH], targetSteamId2[MAX_AUTHID_LENGTH];
 	FormatAccountIDAsSteamID2(callerAccountId, callerSteamId2, sizeof(callerSteamId2));
 	FormatAccountIDAsSteamID2(targetAccountId, targetSteamId2, sizeof(targetSteamId2));
-	CVKLLogMessage(false, "[CallVote_End] Passed session %d from %s to %s (%d/%d)", sessionId, callerSteamId2, targetSteamId2, count, g_cvarKickLimit.IntValue);
+	CVKLLogMessage(false, "[L4D2Votes_OnEnded_Post] Passed request %d from %s to %s (%d/%d)", sessionId, callerSteamId2, targetSteamId2, count, g_cvarKickLimit.IntValue);
 	if (g_Log != null)
 		g_Log.Normal("Kick", "Kick vote passed from %s to %s (%d/%d)", callerSteamId2, targetSteamId2, count, g_cvarKickLimit.IntValue);
 	if (IsLiveIdentity(callerClient, callerAccountId))
@@ -1198,9 +1204,9 @@ public void CallVote_End(int sessionId, CallVoteEndReason result, int yesCount, 
 	ClearSessionKickCountSnapshot(sessionId);
 }
 
-public void CallVote_Blocked(int sessionId, int client, int callerAccountId, TypeVotes voteType, VoteRestrictionType restriction, int target, int targetAccountId, const char[] argument)
+public void L4D2Votes_OnRequest_Post(int sessionId, L4D2VoteRequestResult result, int voteId)
 {
-	if (voteType == Kick)
+	if (result != L4D2VoteRequest_Accepted)
 		ClearSessionKickCountSnapshot(sessionId);
 }
 
@@ -1215,4 +1221,4 @@ public Action Timer_KickLimit(Handle timer, DataPack data)
 	return Plugin_Stop;
 }
 
-// Existing log settings and folder helper are owned by callvote_core.
+// Existing log settings and folder helper are shared by the CallVote suite.

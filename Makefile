@@ -18,19 +18,26 @@ SPCOMP ?= .deps/smx/sourcemod-$(SMX_PLATFORM)/addons/sourcemod/scripting/$(SPCOM
 SMX_BUILD_DIR ?= .build/smx
 SMX_PACKAGE_DIR ?= .build/package-smx
 SMX_COMPILE_LOG ?= .build/build-smx-compile.log
+VOTE_PROBE_DIR ?= .build/vote-probe
 SOURCEMOD_ARTIFACT_DIR ?= dist/sourcemod/artifact
 RELEASE_BASENAME ?= callvote-manager-local
 RUN = cd "$(ROOT_DIR)" && $(PYTHON)
 
 .PHONY: help stage-smx deps-smx build-smx package-smx validate-artifact release clean clean-all
 help:
-	@$(RUN) -c "print('deps-smx, build-smx, package-smx, release, validate-artifact, clean, clean-all, test-ci, test-offline')"
+	@$(RUN) -c "print('deps-smx, build-smx, build-vote-probe, package-smx, release, validate-artifact, clean, clean-all, test-ci, test-offline')"
 
 deps-smx:
 	$(RUN) scripts/deps/fetch-sourcemod.py --root . --platform "$(SMX_PLATFORM)" --version "$(SOURCEMOD_VERSION)" --archive-url "$(SOURCEMOD_ARCHIVE_URL)"
 
 build-smx:
 	$(RUN) scripts/build/build-local.py --root . --spcomp "$(SPCOMP)" --output-root "$(SMX_BUILD_DIR)" --compile-log "$(SMX_COMPILE_LOG)"
+
+.PHONY: build-vote-probe
+build-vote-probe:
+	cd "$(ROOT_DIR)" && mkdir -p "$(VOTE_PROBE_DIR)/plugins" "$(VOTE_PROBE_DIR)/gamedata" && \
+		"$(SPCOMP)" tests/runtime/l4d2_votes_probe.sp -E -o"$(VOTE_PROBE_DIR)/plugins/l4d2_votes_probe.smx" && \
+		cp tests/runtime/l4d2_votes_probe.games.txt "$(VOTE_PROBE_DIR)/gamedata/"
 
 package-smx:
 	$(RUN) scripts/package/stage-artifact.py . "$(SMX_BUILD_DIR)" "$(SMX_COMPILE_LOG)" "$(SMX_PACKAGE_DIR)"

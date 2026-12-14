@@ -6,13 +6,13 @@ bloqueados no consumen cuota. La ventana es móvil de 24 horas.
 
 ## Rol e integración con el core
 
-`callvote_kicklimit` consume la API pública de `callvote_core` y aplica la
+`callvote_kicklimit` consume la API pública de `l4d2_votes` y aplica la
 política de cuota:
 
-- `CallVote_PreStart` comprueba la cuota antes de iniciar un votekick.
-- `CallVote_Blocked` limpia el snapshot de esa sesión cuando el core bloquea
+- `L4D2Votes_OnRequest_Pre` comprueba la cuota antes de iniciar un votekick.
+- `L4D2Votes_OnRequest_Post` libera el snapshot cuando el motor no inicia
   el voto.
-- `CallVote_End` consume una unidad únicamente con `CallVoteEnd_Passed`.
+- `L4D2Votes_OnEnded_Post` consume una unidad únicamente con `L4D2Vote_Passed`.
   Resultados fallidos y bloqueados no cuentan.
 
 El core entrega el índice de cliente y el `AccountID` capturados para la
@@ -22,7 +22,7 @@ del jugador. La regla comun se describe en el
 
 ```mermaid
 flowchart TD
-    A[CallVote_PreStart] --> B{Es votekick?}
+    A[L4D2Votes_OnRequest_Pre] --> B{Es votekick?}
     B -- No --> C[Ignorar]
     B -- Si --> D[Resolver caller AccountID capturado]
     D --> E{SQL activado?}
@@ -34,8 +34,8 @@ flowchart TD
     H -- Si --> J
     J -- Si --> K[Rechazar antes de iniciar]
     J -- No --> L[Permitir voto]
-    L --> M[CallVote_End]
-    M --> N{CallVoteEnd_Passed?}
+    L --> M[L4D2Votes_OnEnded_Post]
+    M --> N{L4D2Vote_Passed?}
     N -- No --> O[Limpiar snapshot sin consumir cuota]
     N -- Si --> P[Consumir cuota inmediatamente]
     P --> Q{SQL activado?}
@@ -67,7 +67,7 @@ Comandos:
 
 ## Política de cuota y memoria local
 
-En modo memoria, cada `CallVoteEnd_Passed` agrega un timestamp al historial
+En modo memoria, cada `L4D2Vote_Passed` agrega un timestamp al historial
 del `AccountID`. La consulta cuenta únicamente entradas dentro de los últimos
 24 horas exactos. Los registros viven por `AccountID`, así que sobreviven a la
 desconexión y a los cambios de mapa durante la vida del plugin; se purgan por

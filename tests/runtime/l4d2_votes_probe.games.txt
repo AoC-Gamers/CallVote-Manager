@@ -1,0 +1,123 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"CRC"
+		{
+			"server"
+			{
+				"linux"		"9960A100"
+			}
+		}
+
+		"Keys"
+		{
+			"VoteProbe_Profile"		"l4d2-26770943-linux-x86"
+		}
+
+		"Signatures"
+		{
+			"VoteProbe_TryCreateVote"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CVoteController13TryCreateVoteEiPKcS1_"
+			}
+			"VoteProbe_TryCastVote"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CVoteController11TryCastVoteEiPKc"
+			}
+			"VoteProbe_SendVoteFailedMessage"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CVoteController21SendVoteFailedMessageEP11CBasePlayer20vote_create_failed_t"
+			}
+			"VoteProbe_CancelCurrentVote"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CVoteController17CancelCurrentVoteEv"
+			}
+			"VoteProbe_ResetData"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CVoteController9ResetDataEv"
+			}
+		}
+
+		"Functions"
+		{
+			"VoteProbe_TryCreateVote"
+			{
+				"signature"	"VoteProbe_TryCreateVote"
+				"callconv"	"thiscall"
+				"return"	"bool"
+				"this"		"entity"
+				"arguments"
+				{
+					"caller"
+					{
+						"type"	"int"
+					}
+					"issue"
+					{
+						"type"	"charptr"
+					}
+					"argument"
+					{
+						"type"	"charptr"
+					}
+				}
+			}
+			"VoteProbe_TryCastVote"
+			{
+				"signature"	"VoteProbe_TryCastVote"
+				"callconv"	"thiscall"
+				"return"	"int"
+				"this"		"entity"
+				"arguments"
+				{
+					"client"
+					{
+						"type"	"int"
+					}
+					"choice"
+					{
+						"type"	"charptr"
+					}
+				}
+			}
+			"VoteProbe_SendVoteFailedMessage"
+			{
+				"signature"	"VoteProbe_SendVoteFailedMessage"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+				"arguments"
+				{
+					"client"
+					{
+						"type"	"cbaseentity"
+					}
+					"reason"
+					{
+						"type"	"int"
+					}
+				}
+			}
+			"VoteProbe_CancelCurrentVote"
+			{
+				"signature"	"VoteProbe_CancelCurrentVote"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+			}
+			"VoteProbe_ResetData"
+			{
+				"signature"	"VoteProbe_ResetData"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+			}
+		}
+	}
+}

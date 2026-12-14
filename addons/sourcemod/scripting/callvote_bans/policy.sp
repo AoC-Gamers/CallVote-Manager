@@ -10,22 +10,15 @@ enum struct CVBVoteBlockState
 	int callerSerial;
 	int callerAccountId;
 	int targetSerial;
-	VoteRestrictionType reason;
 	bool validationFailed;
+	PlayerRestrictionInfo info;
 }
 
-CVBVoteBlockState g_VoteBlock;
-PlayerRestrictionInfo g_VoteBlockInfo;
+ArrayList g_VoteBlocks;
 
 void CVB_ClearVoteBlock()
 {
-	g_VoteBlock.sessionId = 0;
-	g_VoteBlock.callerSerial = 0;
-	g_VoteBlock.callerAccountId = 0;
-	g_VoteBlock.targetSerial = 0;
-	g_VoteBlock.reason = VoteRestriction_None;
-	g_VoteBlock.validationFailed = false;
-	g_VoteBlockInfo.Reset();
+	g_VoteBlocks.Clear();
 }
 
 static bool CVB_MatchesClientIdentity(int client, int accountId)
@@ -34,24 +27,29 @@ static bool CVB_MatchesClientIdentity(int client, int accountId)
 }
 
 static Action CVB_VetoVote(int sessionId, int client, int callerAccountId, int target, int targetAccountId,
-	VoteRestrictionType reason, bool validationFailed, PlayerRestrictionInfo info)
+	bool validationFailed, PlayerRestrictionInfo info)
 {
-	g_VoteBlock.sessionId = sessionId;
-	g_VoteBlock.callerSerial = CVB_MatchesClientIdentity(client, callerAccountId) ? GetClientSerial(client) : 0;
-	g_VoteBlock.callerAccountId = callerAccountId;
-	g_VoteBlock.targetSerial = CVB_MatchesClientIdentity(target, targetAccountId) ? GetClientSerial(target) : 0;
-	g_VoteBlock.reason = reason;
-	g_VoteBlock.validationFailed = validationFailed;
-	g_VoteBlockInfo = info;
-	CallVoteCore_SetPendingRestriction(reason);
+	CVBVoteBlockState pending;
+	pending.sessionId = sessionId;
+	pending.callerSerial = CVB_MatchesClientIdentity(client, callerAccountId) ? GetClientSerial(client) : 0;
+	pending.callerAccountId = callerAccountId;
+	pending.targetSerial = CVB_MatchesClientIdentity(target, targetAccountId) ? GetClientSerial(target) : 0;
+	pending.validationFailed = validationFailed;
+	pending.info = info;
+	g_VoteBlocks.PushArray(pending, sizeof(pending));
 	return Plugin_Handled;
 }
 
-public Action CallVote_PreStart(int sessionId, int client, int callerAccountId, TypeVotes voteType,
-	int target, int targetAccountId, const char[] argument)
+public Action L4D2Votes_OnRequest_Pre(int sessionId)
 {
-	CVB_ClearVoteBlock();
-	if (!g_cvarEnable.BoolValue || !g_bCallVoteCoreLibrary)
+	if (!g_cvarEnable.BoolValue)
+		return Plugin_Continue;
+
+	int client, callerAccountId, target, targetAccountId, reason;
+	TypeVotes voteType;
+	char argument[128];
+	if (!L4D2Votes_GetRequest(sessionId, client, callerAccountId, voteType, target, targetAccountId,
+		argument, sizeof(argument), reason))
 		return Plugin_Continue;
 
 	VoteType voteFlag = GetVoteFlag(voteType);
@@ -60,9 +58,9 @@ public Action CallVote_PreStart(int sessionId, int client, int callerAccountId, 
 
 	PlayerRestrictionInfo info;
 	info.Reset(callerAccountId);
-	if (callerAccountId <= 0 || !CVB_MatchesClientIdentity(client, callerAccountId))
+	if (callerAccountId == 0 || !CVB_MatchesClientIdentity(client, callerAccountId))
 		return CVB_VetoVote(sessionId, client, callerAccountId, target, targetAccountId,
-			VoteRestriction_ClientState, true, info);
+			true, info);
 
 	// Reuse active restrictions; otherwise validate once against the active backend.
 	CVBLookupStatus status;
@@ -79,25 +77,30 @@ public Action CallVote_PreStart(int sessionId, int client, int callerAccountId, 
 
 	if (status == CVBLookup_Error)
 		return CVB_VetoVote(sessionId, client, callerAccountId, target, targetAccountId,
-			VoteRestriction_Plugin, true, info);
+			true, info);
 	if (status == CVBLookup_Found && info.IsBanned() && (info.RestrictionMask & view_as<int>(voteFlag)))
 		return CVB_VetoVote(sessionId, client, callerAccountId, target, targetAccountId,
-			VoteRestriction_Plugin, false, info);
+			false, info);
 	return Plugin_Continue;
 }
 
-public void CallVote_Blocked(int sessionId, int client, int callerAccountId, TypeVotes voteType,
-	VoteRestrictionType restriction, int target, int targetAccountId, const char[] argument)
+public void L4D2Votes_OnRequest_Post(int sessionId, L4D2VoteRequestResult result, int voteId)
 {
-	if (g_VoteBlock.sessionId != sessionId || g_VoteBlock.callerAccountId != callerAccountId)
+	int index = g_VoteBlocks.FindValue(sessionId);
+	if (index < 0)
 		return;
 
 	CVBVoteBlockState pending;
-	pending = g_VoteBlock;
-	PlayerRestrictionInfo info;
-	info = g_VoteBlockInfo;
-	CVB_ClearVoteBlock();
-	if (!g_cvarEnable.BoolValue || pending.reason != restriction)
+	g_VoteBlocks.GetArray(index, pending, sizeof(pending));
+	g_VoteBlocks.Erase(index);
+	if (!g_cvarEnable.BoolValue || result != L4D2VoteRequest_BlockedByPlugin)
+		return;
+
+	int client, callerAccountId, target, targetAccountId, reason;
+	TypeVotes voteType;
+	char argument[128];
+	if (!L4D2Votes_GetRequest(sessionId, client, callerAccountId, voteType, target, targetAccountId,
+		argument, sizeof(argument), reason) || pending.callerAccountId != callerAccountId)
 		return;
 
 	int liveCaller = GetClientFromSerial(pending.callerSerial);
@@ -112,25 +115,19 @@ public void CallVote_Blocked(int sessionId, int client, int callerAccountId, Typ
 		if (pending.validationFailed)
 			ShowVoteBlockedValidationMessage(liveCaller);
 		else
-			ShowVoteBlockedMessage(liveCaller, voteType, info);
+			ShowVoteBlockedMessage(liveCaller, voteType, pending.info);
 	}
 	CVBLog.Event("VoteBlocked", "session=%d callerAccountId=%d targetAccountId=%d type=%d validationFailed=%d mask=%d argument=%s",
-		sessionId, callerAccountId, targetAccountId, voteType, pending.validationFailed, info.RestrictionMask, argument);
+		sessionId, callerAccountId, targetAccountId, voteType, pending.validationFailed, pending.info.RestrictionMask, argument);
 	if (g_gfBlocked != null)
 	{
 		Call_StartForward(g_gfBlocked);
 		Call_PushCell(liveCaller);
 		Call_PushCell(view_as<int>(voteType));
 		Call_PushCell(liveTarget);
-		Call_PushCell(pending.validationFailed ? 0 : info.RestrictionMask);
+		Call_PushCell(pending.validationFailed ? 0 : pending.info.RestrictionMask);
 		Call_Finish();
 	}
-}
-
-public void CallVote_End(int sessionId, CallVoteEndReason result, int yesCount, int noCount, int potentialCount)
-{
-	if (g_VoteBlock.sessionId == sessionId)
-		CVB_ClearVoteBlock();
 }
 
 public void OnMapEnd()

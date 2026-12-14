@@ -3,7 +3,7 @@
 
 #include <sourcemod>
 #include <sdktools>
-#include <callvote_core>
+#include <l4d2_votes>
 
 #define CVT_LOG_FILE "callvote_testing.log"
 #define CVT_MISSING_INT 2147483647
@@ -12,7 +12,7 @@ ConVar g_cvEnabled, g_cvLogMode, g_cvDebugMask, g_cvChat;
 ConVar g_cvEvents[7], g_cvMessages[5];
 ConVar g_cvController, g_cvConVars, g_cvBallot;
 ConVar g_cvListenerVote, g_cvListenerCallVote;
-ConVar g_cvForwardStart, g_cvForwardPreStart, g_cvForwardPreExecute, g_cvForwardBlocked, g_cvForwardEnd;
+ConVar g_cvForwardStart, g_cvForwardPreStart, g_cvForwardRequestPost, g_cvForwardEnd;
 char g_LogPath[PLATFORM_MAX_PATH];
 bool g_bLogReady;
 int g_Sequence;
@@ -44,7 +44,7 @@ public void OnPluginStart()
 	g_cvLogMode = CreateConVar("sm_cvt_log_mode", "2", "Tester file logging, independent of sm_cv_log_mode: 0=off, 1=normal, 2=debug (mask applies)", FCVAR_NONE, true, 0.0, true, 2.0);
 	g_cvDebugMask = CreateConVar("sm_cvt_debug_mask", "1", "Diagnostic mask: Core=1 (vote trace)", FCVAR_NONE, true, 0.0, true, 255.0);
 	g_cvChat = CreateConVar("sm_cvt_chat", "0", "Also display traces in chat (deferred, for private tests)", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvBallot = CreateConVar("sm_cvt_forwardballot", "1", "Observe CallVote_BallotCast", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvBallot = CreateConVar("sm_cvt_forwardballot", "1", "Observe L4D2Votes_OnBallot_Post", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_cvController = CreateConVar("sm_cvt_controller", "1", "Capture vote_controller immediately and after voting signals", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_cvConVars = CreateConVar("sm_cvt_convars", "1", "Capture voting ConVars on requests, starts, failures and manual snapshots", FCVAR_NONE, true, 0.0, true, 1.0);
 	BuildCallVoteDebugLogPath(CVT_LOG_FILE, g_LogPath, sizeof(g_LogPath));
@@ -74,11 +74,10 @@ public void OnPluginStart()
 	}
 	g_cvListenerVote = CreateConVar("sm_cvt_listenervote", "1", "Observe Vote command attempts", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_cvListenerCallVote = CreateConVar("sm_cvt_listenercallvote", "1", "Observe callvote command attempts", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardStart = CreateConVar("sm_cvt_forwardmanager", "1", "Observe CallVote_Start", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardPreStart = CreateConVar("sm_cvt_forwardprestart", "1", "Observe CallVote_PreStart", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardPreExecute = CreateConVar("sm_cvt_forwardpreexecute", "1", "Observe CallVote_PreExecute", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardBlocked = CreateConVar("sm_cvt_forwardblocked", "1", "Observe CallVote_Blocked", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardEnd = CreateConVar("sm_cvt_forwardend", "1", "Observe CallVote_End", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardStart = CreateConVar("sm_cvt_forwardmanager", "1", "Observe L4D2Votes_OnStarted_Post", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardPreStart = CreateConVar("sm_cvt_forwardprestart", "1", "Observe L4D2Votes_OnRequest_Pre", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardRequestPost = CreateConVar("sm_cvt_forwardrequestpost", "1", "Observe L4D2Votes_OnRequest_Post", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardEnd = CreateConVar("sm_cvt_forwardend", "1", "Observe L4D2Votes_OnEnded_Post", FCVAR_NONE, true, 0.0, true, 1.0);
 	AddCommandListener(Listener_Vote, "Vote");
 	AddCommandListener(Listener_CallVote, "callvote");
 	RegAdminCmd("sm_cvt_status", Command_Status, ADMFLAG_ROOT, "Show diagnostic configuration and trace path");
@@ -95,7 +94,7 @@ void Trace(const char[] source, const char[] format, any ...)
 	ReplaceString(payload, sizeof(payload), "\n", "\\n");
 	ReplaceString(payload, sizeof(payload), "\r", "\\r");
 	GetCurrentMap(map, sizeof(map));
-	FormatEx(line, sizeof(line), "seq=%d tick=%d engine=%.6f unix=%d session=%d map=%s source=%s %s", ++g_Sequence, GetGameTickCount(), GetEngineTime(), GetTime(), StrEqual(source, "OnPluginEnd") ? -1 : CallVoteCore_GetCurrentSession(), map, source, payload);
+	FormatEx(line, sizeof(line), "seq=%d tick=%d engine=%.6f unix=%d session=%d map=%s source=%s %s", ++g_Sequence, GetGameTickCount(), GetEngineTime(), GetTime(), StrEqual(source, "OnPluginEnd") ? -1 : L4D2Votes_FindNextActiveVote(), map, source, payload);
 	PrintToServer("[CVT] %s", line);
 	// Test capture must not stop when a game-mode config changes the suite log mode.
 	if (g_bLogReady && (g_cvLogMode.IntValue == 1 || CallVoteDebugMaskEnabled(g_cvLogMode, g_cvDebugMask, CVLogMask_Core)))
@@ -187,7 +186,7 @@ void ObserveController(const char[] signal)
 {
 	if (!g_cvEnabled.BoolValue || !g_cvController.BoolValue)
 		return;
-	int originSeq = g_Sequence, originTick = GetGameTickCount(), originSession = CallVoteCore_GetCurrentSession();
+	int originSeq = g_Sequence, originTick = GetGameTickCount(), originSession = L4D2Votes_FindNextActiveVote();
 	SnapshotController(signal, "immediate", originSeq, originTick, originSession);
 	// One-shot samples only; the engine or another plugin may update the entity later.
 	for (int i = 0; i < 2; i++)
@@ -229,7 +228,7 @@ void SnapshotConVars(const char[] signal)
 		"mp_gamemode", "sv_alltalk"
 	};
 	static const char pluginNames[][] = {
-		"sm_cvc_enable", "sm_cvm_enable", "sm_cvm_all_talk",
+		"sm_l4d2_votes_enable", "sm_cvm_enable", "sm_cvm_all_talk",
 		"sm_cvm_builtin_vote", "sm_cvkl_enable", "sm_cvkl_kicklimit", "l4d_votepoll_fix_version"
 	};
 	for (int i = 0; i < sizeof(engineNames); i++)
@@ -452,56 +451,46 @@ void TraceCommand(int client, const char[] command, int argc)
 		SnapshotConVars(command);
 }
 
-void TraceSessionState(const char[] source, int sessionId)
+public Action L4D2Votes_OnRequest_Pre(int requestId)
 {
-	CallVoteSessionStatus status;
-	VoteRestrictionType restriction;
-	if (CallVoteCore_GetSessionState(sessionId, status, restriction))
-		Trace(source, "forward_session=%d state=%d restriction=%d", sessionId, status, restriction);
-}
+	if (!g_cvForwardPreStart.BoolValue)
+		return Plugin_Continue;
 
-void TraceForwardContext(const char[] source, int sessionId, int client, int accountId, TypeVotes type, int target, int targetAccountId, const char[] argument)
-{
-	char callerInfo[256], targetInfo[256];
-	DescribeClient(client, callerInfo, sizeof(callerInfo));
-	DescribeClient(target, targetInfo, sizeof(targetInfo));
-	Trace(source, "forward_session=%d type=%d caller_accountid=%d target_accountid=%d arg=\"%s\" caller={%s} target={%s}", sessionId, type, accountId, targetAccountId, argument, callerInfo, targetInfo);
-}
-
-public Action CallVote_PreStart(int sessionId, int client, int accountId, TypeVotes type, int target, int targetAccountId, const char[] argument)
-{
-	if (g_cvForwardPreStart.BoolValue)
-		TraceForwardContext("CallVote_PreStart", sessionId, client, accountId, type, target, targetAccountId, argument);
+	int client, accountId, target, targetAccountId, engineReason;
+	TypeVotes type;
+	char argument[128], callerInfo[256], targetInfo[256];
+	if (L4D2Votes_GetRequest(requestId, client, accountId, type, target, targetAccountId, argument, sizeof(argument), engineReason))
+	{
+		DescribeClient(client, callerInfo, sizeof(callerInfo));
+		DescribeClient(target, targetInfo, sizeof(targetInfo));
+		Trace("L4D2Votes_OnRequest_Pre", "request_id=%d type=%d caller_accountid=%d target_accountid=%d arg=%s caller={%s} target={%s}",
+			requestId, type, accountId, targetAccountId, argument, callerInfo, targetInfo);
+	}
 	return Plugin_Continue;
 }
 
-public Action CallVote_PreExecute(int sessionId, int client, int accountId, TypeVotes type, int target, int targetAccountId, const char[] argument)
+public void L4D2Votes_OnRequest_Post(int requestId, L4D2VoteRequestResult result, int voteId)
 {
-	if (g_cvForwardPreExecute.BoolValue)
-		TraceForwardContext("CallVote_PreExecute", sessionId, client, accountId, type, target, targetAccountId, argument);
-	return Plugin_Continue;
-}
-
-public void CallVote_Blocked(int sessionId, int client, int accountId, TypeVotes type, VoteRestrictionType restriction, int target, int targetAccountId, const char[] argument)
-{
-	if (!g_cvForwardBlocked.BoolValue)
+	if (!g_cvForwardRequestPost.BoolValue)
 		return;
-	TraceForwardContext("CallVote_Blocked", sessionId, client, accountId, type, target, targetAccountId, argument);
-	Trace("CallVote_Blocked", "forward_session=%d restriction=%d", sessionId, restriction);
-	TraceSessionState("CallVote_Blocked", sessionId);
+
+	int client, accountId, target, targetAccountId, engineReason;
+	TypeVotes type;
+	char argument[128];
+	if (L4D2Votes_GetRequest(requestId, client, accountId, type, target, targetAccountId, argument, sizeof(argument), engineReason))
+		Trace("L4D2Votes_OnRequest_Post", "request_id=%d result=%d vote_id=%d game_reason=%d", requestId, result, voteId, engineReason);
 }
 
-public void CallVote_Start(int sessionId)
+public void L4D2Votes_OnStarted_Post(int voteId, int requestId)
 {
 	if (g_cvForwardStart.BoolValue)
 	{
-		Trace("CallVote_Start", "forward_session=%d", sessionId);
-		TraceSessionState("CallVote_Start", sessionId);
-		ObserveController("CallVote_Start");
+		Trace("L4D2Votes_OnStarted_Post", "vote_id=%d request_id=%d", voteId, requestId);
+		ObserveController("L4D2Votes_OnStarted_Post");
 	}
 }
 
-public void CallVote_BallotCast(int sessionId, int client, int accountId, bool votedYes, int team)
+public void L4D2Votes_OnBallot_Post(int voteId, int client, int accountId, L4D2VoteChoice choice)
 {
 	if (!g_cvBallot.BoolValue)
 		return;
@@ -510,16 +499,15 @@ public void CallVote_BallotCast(int sessionId, int client, int accountId, bool v
 		DescribeClient(client, identity, sizeof(identity));
 	else
 		FormatEx(identity, sizeof(identity), "client=%d live_identity_unavailable_or_changed=1", client);
-	Trace("CallVote_BallotCast", "forward_session=%d voter_accountid=%d yes=%d team=%d voter={%s}", sessionId, accountId, votedYes, team, identity);
+	Trace("L4D2Votes_OnBallot_Post", "vote_id=%d voter_accountid=%d choice=%d voter={%s}", voteId, accountId, choice, identity);
 }
 
-public void CallVote_End(int sessionId, CallVoteEndReason result, int yesCount, int noCount, int potentialVotes)
+public void L4D2Votes_OnEnded_Post(int voteId, L4D2VoteResult result, int yesCount, int noCount, int potentialVotes)
 {
 	if (g_cvForwardEnd.BoolValue)
 	{
-		Trace("CallVote_End", "forward_session=%d core_result=%d yes=%d no=%d potential=%d", sessionId, result, yesCount, noCount, potentialVotes);
-		TraceSessionState("CallVote_End", sessionId);
-		ObserveController("CallVote_End");
+		Trace("L4D2Votes_OnEnded_Post", "vote_id=%d core_result=%d yes=%d no=%d potential=%d", voteId, result, yesCount, noCount, potentialVotes);
+		ObserveController("L4D2Votes_OnEnded_Post");
 	}
 }
 

@@ -33,7 +33,7 @@ entrypoints, sus destinos y los archivos que acompañan a cada plugin.
 
 - `callvote_bans.sp` → `addons/sourcemod/plugins/callvote/callvote_bans.smx`
 - `callvote_bans_adminmenu.sp` → `addons/sourcemod/plugins/callvote/callvote_bans_adminmenu.smx`
-- `callvote_core.sp` → `addons/sourcemod/plugins/callvote/callvote_core.smx`
+- `l4d2_votes.sp` → `addons/sourcemod/plugins/callvote/l4d2_votes.smx`
 - `callvote_kicklimit.sp` → `addons/sourcemod/plugins/callvote/callvote_kicklimit.smx`
 - `callvote_manager.sp` → `addons/sourcemod/plugins/callvote/callvote_manager.smx`
 - `callvote_sql.sp` → `addons/sourcemod/plugins/callvote/callvote_sql.smx`

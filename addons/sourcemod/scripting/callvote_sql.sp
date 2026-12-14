@@ -3,7 +3,7 @@
 
 #include <sourcemod>
 #include <colors>
-#include <l4d2_votes>
+#include <callvote_core>
 #include <steamidtools>
 
 #define PLUGIN_VERSION "1.0.1"

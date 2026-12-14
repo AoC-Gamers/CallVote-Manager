@@ -28,7 +28,7 @@ concreta de DHooks al observar ese flujo.
 
 La versión mayor entrega una biblioteca nueva y sus consumidores
 recompilados. El proveedor conserva el nombre `callvote_core.smx`. Los nombres públicos son `l4d2_votes`
-para la biblioteca y `l4d2_votes.inc` para su include público.
+para la biblioteca y `callvote_core.inc` para su include público.
 
 ## Solicitudes, votaciones e identidad
 

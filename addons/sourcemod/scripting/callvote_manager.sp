@@ -4,7 +4,7 @@
 #include <sourcemod>
 #include <colors>
 #include <left4dhooks>
-#include <l4d2_votes>
+#include <callvote_core>
 #include <callvote_localizer>
 #include <language_manager>
 #include <campaign_manager>

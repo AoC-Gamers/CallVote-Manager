@@ -2,7 +2,7 @@
 
 Satélite opcional de política y mensajes sobre `l4d2_votes`.
 Manager 2.2.1 no mantiene historial, no escribe SQL y no produce el lifecycle.
-El contrato compartido pertenece a [`l4d2_votes.inc`](../../addons/sourcemod/scripting/include/l4d2_votes.inc).
+El contrato compartido pertenece a [`callvote_core.inc`](../../addons/sourcemod/scripting/include/callvote_core.inc).
 
 ## Flujo
 

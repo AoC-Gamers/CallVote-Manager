@@ -3,7 +3,7 @@
 
 #include <sourcemod>
 #include <sdktools>
-#include <l4d2_votes>
+#include <callvote_core>
 
 #define CVT_LOG_FILE "callvote_testing.log"
 #define CVT_MISSING_INT 2147483647

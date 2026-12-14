@@ -2,7 +2,7 @@
 #include <sdktools>
 #include <dhooks>
 #define L4D2_VOTES_PROVIDER
-#include <l4d2_votes>
+#include <callvote_core>
 
 #pragma semicolon 1
 #pragma newdecls required

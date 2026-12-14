@@ -7,7 +7,7 @@
 #include <steamidtools/commands>
 
 #undef REQUIRE_PLUGIN
-#include <l4d2_votes>
+#include <callvote_core>
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_VERSION "1.6.0"

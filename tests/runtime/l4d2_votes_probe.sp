@@ -10,7 +10,7 @@
 public Plugin myinfo =
 {
 	name = "L4D2 Votes Engine Probe",
-	author = "AoC-Gamers",
+	author = "lechuga",
 	description = "Trace L4D2 vote controller calls and their observable signals",
 	version = "0.1.0"
 };

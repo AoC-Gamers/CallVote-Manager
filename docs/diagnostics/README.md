@@ -4,7 +4,7 @@ La [sonda del controlador](native-vote-probe.md) contrasta las señales del
 juego con las llamadas al controlador para un perfil Linux x86.
 
 `callvote_testing.sp` es un observador para pruebas privadas. Requiere
-`callvote/l4d2_votes.smx`, no bloquea comandos ni modifica votos y queda fuera del
+`callvote/callvote_core.smx`, no bloquea comandos ni modifica votos y queda fuera del
 bundle publico. No agrega historial al core ni depende de una base SQL.
 
 ## Cobertura

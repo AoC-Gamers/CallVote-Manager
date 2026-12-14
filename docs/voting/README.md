@@ -1,6 +1,6 @@
 # API de votaciones de L4D2
 
-`callvote/l4d2_votes.smx` usa DHooks para consultar el controlador de
+`callvote/callvote_core.smx` usa DHooks para consultar el controlador de
 votaciones del juego. La API pública está en
 [`l4d2_votes.inc`](../../addons/sourcemod/scripting/include/l4d2_votes.inc).
 
@@ -31,9 +31,9 @@ notificación y conserva sus 32 bits. Cero indica una identidad ausente.
 
 ## Instalación coordinada
 
-- Distribuye `l4d2_votes.smx`, `addons/sourcemod/gamedata/l4d2_votes.games.txt`
+- Distribuye `callvote_core.smx`, `addons/sourcemod/gamedata/l4d2_votes.games.txt`
   y los consumidores compilados contra el include nuevo.
-- Retira `callvote_core.smx` y carga el nuevo proveedor antes de Manager
+- Retira `l4d2_votes.smx` si está instalado y carga `callvote_core.smx` antes de Manager
   y BanSystem CallVotes. `sm_l4d2_votes_enable` viene activada de fábrica.
 - El perfil verificado corresponde a Linux x86, Steam build `26770943` y CRC
   `9960A100` de `server_srv.so`. El Core informa un error y deja sin registrar

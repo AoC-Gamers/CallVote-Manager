@@ -14,7 +14,7 @@ bool ReadVoteProfile(GameData config, char[] profile, int profileLen, char[] err
 {
 	if (config == null || !config.GetKeyValue("L4D2Votes_Profile", profile, profileLen))
 	{
-		FormatEx(error, errorLen, "[L4D2 Votes] %s.txt CRC server: no verified Linux x86 profile matched", VOTE_GAMEDATA);
+		FormatEx(error, errorLen, "[Call Vote Core] %s.txt CRC server: no verified Linux x86 profile matched", VOTE_GAMEDATA);
 		return false;
 	}
 
@@ -22,7 +22,7 @@ bool ReadVoteProfile(GameData config, char[] profile, int profileLen, char[] err
 	{
 		if (config.GetMemSig(g_VoteHookKeys[i]) == Address_Null)
 		{
-			FormatEx(error, errorLen, "[L4D2 Votes] %s.txt Signatures '%s' [server, %s]: unresolved",
+			FormatEx(error, errorLen, "[Call Vote Core] %s.txt Signatures '%s' [server, %s]: unresolved",
 				VOTE_GAMEDATA, g_VoteHookKeys[i], profile);
 			return false;
 		}
@@ -37,7 +37,7 @@ void InstallVoteHooks(GameData config, const char[] profile)
 	g_VoteStartMessage = GetUserMessageId("VoteStart");
 	if (g_VotePass == INVALID_MESSAGE_ID || g_VoteFail == INVALID_MESSAGE_ID || g_VoteStartMessage == INVALID_MESSAGE_ID)
 	{
-		SetFailState("[L4D2 Votes] Required vote usermessage unavailable");
+		SetFailState("[Call Vote Core] Required vote usermessage unavailable");
 		return;
 	}
 
@@ -47,7 +47,7 @@ void InstallVoteHooks(GameData config, const char[] profile)
 		if (g_VoteDetours[i] == null)
 		{
 			RemoveVoteDetours();
-			SetFailState("[L4D2 Votes] %s.txt Functions '%s' [server, %s]: invalid detour",
+			SetFailState("[Call Vote Core] %s.txt Functions '%s' [server, %s]: invalid detour",
 				VOTE_GAMEDATA, g_VoteHookKeys[i], profile);
 			return;
 		}
@@ -74,7 +74,7 @@ void InstallVoteHooks(GameData config, const char[] profile)
 		if (!g_VotePreEnabled[i] || (g_VotePostCallbacks[i] != INVALID_FUNCTION && !g_VotePostEnabled[i]))
 		{
 			RemoveVoteDetours();
-			SetFailState("[L4D2 Votes] %s.txt Functions '%s' [server, %s]: could not enable detour",
+			SetFailState("[Call Vote Core] %s.txt Functions '%s' [server, %s]: could not enable detour",
 				VOTE_GAMEDATA, g_VoteHookKeys[i], profile);
 			return;
 		}
@@ -82,7 +82,7 @@ void InstallVoteHooks(GameData config, const char[] profile)
 	HookUserMessage(g_VotePass, ObserveVoteResult);
 	HookUserMessage(g_VoteFail, ObserveVoteResult);
 	HookUserMessage(g_VoteStartMessage, ObserveGameStart);
-	LogMessage("[L4D2 Votes] Hook profile %s installed", profile);
+	LogMessage("[Call Vote Core] Hook profile %s installed", profile);
 }
 
 void RemoveVoteDetours()
@@ -92,13 +92,13 @@ void RemoveVoteDetours()
 		if (g_VotePostEnabled[i])
 		{
 			if (!g_VoteDetours[i].Disable(Hook_Post, g_VotePostCallbacks[i]))
-				LogError("[L4D2 Votes] Could not remove post hook: %s", g_VoteHookKeys[i]);
+				LogError("[Call Vote Core] Could not remove post hook: %s", g_VoteHookKeys[i]);
 			g_VotePostEnabled[i] = false;
 		}
 		if (g_VotePreEnabled[i])
 		{
 			if (!g_VoteDetours[i].Disable(Hook_Pre, g_VotePreCallbacks[i]))
-				LogError("[L4D2 Votes] Could not remove pre hook: %s", g_VoteHookKeys[i]);
+				LogError("[Call Vote Core] Could not remove pre hook: %s", g_VoteHookKeys[i]);
 			g_VotePreEnabled[i] = false;
 		}
 		delete g_VoteDetours[i];

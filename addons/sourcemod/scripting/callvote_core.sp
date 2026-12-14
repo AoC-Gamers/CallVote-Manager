@@ -11,8 +11,8 @@
 
 public Plugin myinfo =
 {
-	name = "L4D2 Votes",
-	author = "AoC-Gamers",
+	name = "Call Vote Core",
+	author = "lechuga",
 	description = "Lifecycle and policy API for L4D2 game votes",
 	version = "1.0.0"
 };
@@ -20,14 +20,14 @@ public Plugin myinfo =
 ConVar g_Enable;
 char g_VoteProfile[64];
 
-#include "l4d2_votes/state.sp"
-#include "l4d2_votes/hooks.sp"
+#include "callvote_core/state.sp"
+#include "callvote_core/hooks.sp"
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int maxlen)
 {
 	if (GetEngineVersion() != Engine_Left4Dead2 || !IsDedicatedServer())
 	{
-		strcopy(error, maxlen, "L4D2 Votes requires a dedicated Left 4 Dead 2 server");
+		strcopy(error, maxlen, "Call Vote Core requires a dedicated Left 4 Dead 2 server");
 		return APLRes_Failure;
 	}
 

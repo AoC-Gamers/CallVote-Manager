@@ -8,9 +8,10 @@
 
 ### Cambiado
 
-- `l4d2_votes.smx` reemplaza el Core anterior con una API que distingue la
-  solicitud del voto confirmado. Actualiza los consumidores junto con el
-  proveedor y su gamedata.
+- Call Vote Core vuelve a distribuirse como `callvote/callvote_core.smx` con
+  `lechuga` como autor. Retira `l4d2_votes.smx` si instalaste esa versión.
+- La API `l4d2_votes` distingue la solicitud del voto confirmado. Actualiza
+  los consumidores junto con el proveedor y su gamedata.
 
 ### Desarrollo
 

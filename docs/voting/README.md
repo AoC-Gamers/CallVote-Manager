@@ -35,9 +35,13 @@ notificación y conserva sus 32 bits. Cero indica una identidad ausente.
   y los consumidores compilados contra el include nuevo.
 - Retira `l4d2_votes.smx` si está instalado y carga `callvote_core.smx` antes de Manager
   y BanSystem CallVotes. `sm_l4d2_votes_enable` viene activada de fábrica.
-- El perfil verificado corresponde a Linux x86, Steam build `26770943` y CRC
-  `9960A100` de `server_srv.so`. El Core informa un error y deja sin registrar
-  la biblioteca cuando la firma o el perfil de gamedata falla.
+- El Core requiere L4D2 dedicado, DHooks y las seis firmas de
+  `CVoteController` en el gamedata de Linux. La plataforma probada es Linux x86.
+  Actualiza juntos el SMX y el gamedata para retirar el filtro de CRC anterior.
+- Al cargar, el Core rechaza firmas ausentes o direcciones repetidas antes de
+  registrar la biblioteca. Después comprueba los mensajes, las propiedades del
+  controlador y la activación de los hooks. Si falla una activación, retira
+  las anteriores y registra la función y la fase afectadas.
 
 El [diseño del Core](core-api-design.md) detalla el ciclo de vida y la
 [sonda del controlador](../diagnostics/native-vote-probe.md) documenta las

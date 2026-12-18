@@ -18,9 +18,9 @@ public Plugin myinfo =
 };
 
 ConVar g_Enable;
-char g_VoteProfile[64];
 
 #include "callvote_core/state.sp"
+#include "callvote_core/detours.sp"
 #include "callvote_core/hooks.sp"
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int maxlen)
@@ -31,10 +31,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int maxlen)
 		return APLRes_Failure;
 	}
 
-	GameData profile = new GameData(VOTE_GAMEDATA);
-	bool valid = ReadVoteProfile(profile, g_VoteProfile, sizeof(g_VoteProfile), error, maxlen);
-	delete profile;
-	if (!valid)
+	if (!ResolveVoteSignatures(error, maxlen))
 		return APLRes_Failure;
 
 	CreateNative("L4D2Votes_GetRequest", Native_GetRequest);
@@ -59,10 +56,7 @@ public void OnPluginStart()
 	g_Ballot = CreateGlobalForward("L4D2Votes_OnBallot_Post", ET_Ignore, Param_Cell, Param_Cell, Param_Cell, Param_Cell);
 	g_Ended = CreateGlobalForward("L4D2Votes_OnEnded_Post", ET_Ignore, Param_Cell, Param_Cell, Param_Cell, Param_Cell, Param_Cell);
 
-	// DHooks registers its function parser after the first load pass.
-	GameData config = new GameData(VOTE_GAMEDATA);
-	InstallVoteHooks(config, g_VoteProfile);
-	delete config;
+	InstallVoteHooks();
 }
 
 public void OnPluginEnd()

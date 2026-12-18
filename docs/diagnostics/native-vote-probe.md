@@ -10,28 +10,22 @@ La sonda usa callbacks de observación y queda fuera del ZIP de producto.
 Registra secuencia, tick, fase, referencia del controlador, slot y valores
 numéricos. El código de retorno se registra tal como lo entrega el motor.
 
-## Perfil de diagnóstico
+## Compatibilidad
 
-El perfil `l4d2-26770943-linux-x86` corresponde al dedicado L4D2 `2.2.4.3`
-del build público `26770943`. El catálogo de L4D2node identifica los cinco
-símbolos de `CVoteController`. El manifiesto de Steam y la inspección del
-`server_srv.so` de ese build fijan el CRC `9960A100`. El gamedata resuelve
-por nombre de símbolo, por lo que las direcciones del catálogo sirven como
-referencia al leer su descompilación. [CVoteController en L4D2node](https://binaries.l4d2node.org/b/server_srv.so/c/CVoteController)
-· [Depot Linux del servidor dedicado](https://steamdb.info/depot/222863/manifests/)
-
-Si el CRC de la biblioteca de juego cargada difiere, SourceMod deja el
-perfil fuera de la configuración y la sonda termina la carga antes de
-instalar detours. Si falla la activación de uno de los callbacks, la sonda
-retira los que ya había instalado.
+`make build-vote-probe` copia el gamedata del Core con el nombre de la sonda.
+Ambos usan los mismos seis símbolos de `CVoteController`, validan las
+direcciones y las propiedades de red y preparan los mismos tipos de llamada.
+La sonda añade una observación tras `ResetData` y registra los ciclos de
+`VoteControllerThink` que empiezan con una votación activa.
 
 | Clave de gamedata | Punto observado | Datos de la traza |
 |---|---|---|
-| `VoteProbe_TryCreateVote` | Solicitud, entrada y retorno | Iniciador, retorno booleano y estado del controlador. |
-| `VoteProbe_TryCastVote` | Papeleta, entrada y retorno | Slot, retorno entero y conteos antes y después. |
-| `VoteProbe_SendVoteFailedMessage` | Rechazo comunicado por el motor | Cliente y motivo numérico. |
-| `VoteProbe_CancelCurrentVote` | Cancelación, entrada | Estado del controlador cuando el juego inicia la cancelación. |
-| `VoteProbe_ResetData` | Limpieza, entrada y retorno | Conteo e índice activo a ambos lados del reset. |
+| `L4D2Votes_TryCreateVote` | Solicitud, entrada y retorno | Iniciador, retorno booleano y estado del controlador. |
+| `L4D2Votes_TryCastVote` | Papeleta, entrada y retorno | Slot, retorno entero y conteos antes y después. |
+| `L4D2Votes_SendVoteFailedMessage` | Rechazo comunicado por el motor | Cliente y motivo numérico. |
+| `L4D2Votes_CancelCurrentVote` | Cancelación, entrada | Estado del controlador cuando el juego inicia la cancelación. |
+| `L4D2Votes_ResetData` | Limpieza, entrada y retorno | Conteo e índice activo a ambos lados del reset. |
+| `L4D2Votes_VoteControllerThink` | Evaluación, entrada y retorno | Estado del voto antes y después de la evaluación. |
 
 En una votación de Coop con un cliente sintético, SRCDS emitió
 `VoteStart` y registró el primer sí dentro de `TryCreateVote`. La traza
@@ -47,8 +41,7 @@ indeterminado el resultado del voto anterior.
 ## Comprobación en SRCDS
 
 En el servidor de prueba, copiar la salida a la raíz activa de SourceMod y
-cargar `l4d2_votes_probe`. La consola debe identificar el perfil y el número
-de hooks activos. Hacer un voto aceptado, emitir F1/F2 y esperar el resultado.
+cargar `l4d2_votes_probe`. La consola debe mostrar `hooks=6`. Hacer un voto aceptado, emitir F1/F2 y esperar el resultado.
 Repetir con una solicitud que el motor rechace y con un cambio de capítulo.
 
 - Ordenar por `seq` para ver la papeleta inicial dentro de la solicitud.
@@ -58,9 +51,23 @@ Repetir con una solicitud que el motor rechace y con un cambio de capítulo.
   Registrar aparte el cierre al cambiar de mapa.
 - Descargar la sonda y repetir un voto normal para comprobar la retirada.
 
-La carga, descarga y recarga pasaron en SRCDS Linux x86 con SourceMod
-`1.12.0.7260`. Un CRC alterado fue rechazado antes de habilitar los hooks.
+### Prueba de compatibilidad en Linux x86
+
+En SRCDS aislado, el Core y la sonda se cargaron juntos. Un cliente sintético
+probó el veto de una solicitud, la aceptación de la siguiente, el descarte de
+una papeleta duplicada y el cierre aprobado por 1–0. La misma secuencia pasó
+con una copia de la biblioteca cuyo CRC cambió de `9960A100` a `D29B8F2C`
+al añadir un byte al final. Es el mismo build en ambos ensayos.
+
+En siete arranques separados se dejó cada símbolo sin resolver por turno y
+se asignó a `ResetData` el símbolo de `CancelCurrentVote`. El Core rechazó
+cada configuración antes de instalar detours. En copias de prueba del Core
+se simuló el fallo de cada una de las nueve activaciones. Se comprobó la
+retirada en orden inverso de las fases anteriores y se repitió la votación
+con el Core normal en el mismo proceso.
+
 Queda pendiente la comprobación con jugadores humanos, votos fallidos,
 cancelaciones y rechazos comunicados por el motor.
+
 [Detours de SourceMod](https://sm.alliedmods.net/new-api/dhooks/DynamicDetour) ·
 [Señales de voto de L4D2](https://wiki.alliedmods.net/Left_4_Voting_2)

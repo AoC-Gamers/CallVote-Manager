@@ -5,7 +5,8 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define PROBE_GAMEDATA "l4d2_votes_probe.games"
+#define VOTE_GAMEDATA "l4d2_votes_probe.games"
+#include "callvote_core/detours.sp"
 
 public Plugin myinfo =
 {
@@ -13,15 +14,6 @@ public Plugin myinfo =
 	author = "lechuga",
 	description = "Trace L4D2 vote controller calls and their observable signals",
 	version = "0.1.0"
-};
-
-static const char g_HookKeys[][] =
-{
-	"VoteProbe_TryCreateVote",
-	"VoteProbe_TryCastVote",
-	"VoteProbe_SendVoteFailedMessage",
-	"VoteProbe_CancelCurrentVote",
-	"VoteProbe_ResetData"
 };
 
 static const char g_EventNames[][] =
@@ -35,12 +27,8 @@ static const char g_MessageNames[][] =
 	"VoteStart", "VoteRegistered", "VotePass", "VoteFail", "CallVoteFailed"
 };
 
-DynamicDetour g_Detours[sizeof(g_HookKeys)];
-DHookCallback g_PreCallbacks[sizeof(g_HookKeys)];
-DHookCallback g_PostCallbacks[sizeof(g_HookKeys)];
-bool g_PreEnabled[sizeof(g_HookKeys)];
-bool g_PostEnabled[sizeof(g_HookKeys)];
 int g_Sequence;
+bool g_TraceThink;
 
 public void OnPluginStart()
 {
@@ -50,63 +38,23 @@ public void OnPluginStart()
 		return;
 	}
 
-	GameData config = new GameData(PROBE_GAMEDATA);
-	if (config == null)
+	SetVoteCallbacks(VoteHook_Create, CreatePre, CreatePost);
+	SetVoteCallbacks(VoteHook_Cast, CastPre, CastPost);
+	SetVoteCallbacks(VoteHook_Rejected, RejectedPre);
+	SetVoteCallbacks(VoteHook_Cancel, CancelPre);
+	SetVoteCallbacks(VoteHook_Reset, ResetPre, ResetPost);
+	SetVoteCallbacks(VoteHook_Think, ThinkPre, ThinkPost);
+
+	char error[256];
+	if (GetUserMessageType() != UM_BitBuf)
 	{
-		SetFailState("[L4D2 Votes Probe] Could not load %s.txt", PROBE_GAMEDATA);
+		SetFailState("[L4D2 Votes Probe] Expected BitBuf messages");
 		return;
 	}
-
-	char profile[64];
-	if (!config.GetKeyValue("VoteProbe_Profile", profile, sizeof(profile)))
+	if (!ResolveVoteSignatures(error, sizeof(error)) || !EnableVoteDetours(error, sizeof(error)))
 	{
-		delete config;
-		SetFailState("[L4D2 Votes Probe] %s.txt CRC server: no verified Linux x86 profile matched", PROBE_GAMEDATA);
+		SetFailState("[L4D2 Votes Probe] %s", error);
 		return;
-	}
-
-	for (int i = 0; i < sizeof(g_Detours); i++)
-	{
-		g_Detours[i] = DynamicDetour.FromConf(config, g_HookKeys[i]);
-		if (g_Detours[i] == null)
-		{
-			delete config;
-			RemoveDetours();
-			SetFailState("[L4D2 Votes Probe] %s.txt Functions '%s' [server, %s]: could not resolve detour",
-				PROBE_GAMEDATA, g_HookKeys[i], profile);
-			return;
-		}
-	}
-	delete config;
-
-	g_PreCallbacks[0] = CreatePre;
-	g_PreCallbacks[1] = CastPre;
-	g_PreCallbacks[2] = RejectedPre;
-	g_PreCallbacks[3] = CancelPre;
-	g_PreCallbacks[4] = ResetPre;
-	g_PostCallbacks[0] = CreatePost;
-	g_PostCallbacks[1] = CastPost;
-	g_PostCallbacks[2] = INVALID_FUNCTION;
-	g_PostCallbacks[3] = INVALID_FUNCTION;
-	g_PostCallbacks[4] = ResetPost;
-
-	for (int i = 0; i < sizeof(g_Detours); i++)
-	{
-		g_PreEnabled[i] = g_Detours[i].Enable(Hook_Pre, g_PreCallbacks[i]);
-		if (!g_PreEnabled[i])
-		{
-			FailEnable(i, "pre", profile);
-			return;
-		}
-
-		if (g_PostCallbacks[i] == INVALID_FUNCTION)
-			continue;
-		g_PostEnabled[i] = g_Detours[i].Enable(Hook_Post, g_PostCallbacks[i]);
-		if (!g_PostEnabled[i])
-		{
-			FailEnable(i, "post", profile);
-			return;
-		}
 	}
 
 	for (int i = 0; i < sizeof(g_EventNames); i++)
@@ -122,39 +70,12 @@ public void OnPluginStart()
 		else
 			PrintToServer("[L4D2 Votes Probe] usermessage unavailable: %s", g_MessageNames[i]);
 	}
-	PrintToServer("[L4D2 Votes Probe] profile=%s hooks=%d", profile, sizeof(g_Detours));
-}
-
-static void FailEnable(int index, const char[] phase, const char[] profile)
-{
-	RemoveDetours();
-	SetFailState("[L4D2 Votes Probe] %s.txt Functions '%s' [server, %s]: could not enable %s hook",
-		PROBE_GAMEDATA, g_HookKeys[index], profile, phase);
+	PrintToServer("[L4D2 Votes Probe] hooks=6");
 }
 
 public void OnPluginEnd()
 {
-	RemoveDetours();
-}
-
-static void RemoveDetours()
-{
-	for (int i = sizeof(g_Detours) - 1; i >= 0; i--)
-	{
-		if (g_PostEnabled[i])
-		{
-			if (!g_Detours[i].Disable(Hook_Post, g_PostCallbacks[i]))
-				LogError("[L4D2 Votes Probe] could not remove post hook: %s", g_HookKeys[i]);
-			g_PostEnabled[i] = false;
-		}
-		if (g_PreEnabled[i])
-		{
-			if (!g_Detours[i].Disable(Hook_Pre, g_PreCallbacks[i]))
-				LogError("[L4D2 Votes Probe] could not remove pre hook: %s", g_HookKeys[i]);
-			g_PreEnabled[i] = false;
-		}
-		delete g_Detours[i];
-	}
+	RemoveVoteDetours();
 }
 
 public void OnMapStart()
@@ -200,6 +121,21 @@ static MRESReturn RejectedPre(int controller, DHookParam params)
 static MRESReturn CancelPre(int controller)
 {
 	TraceController("cancel.pre", controller);
+	return MRES_Ignored;
+}
+
+static MRESReturn ThinkPre(int controller)
+{
+	g_TraceThink = IsValidEntity(controller) && ReadControllerProp(controller, "m_activeIssueIndex") >= 0;
+	if (g_TraceThink)
+		TraceController("think.pre", controller);
+	return MRES_Ignored;
+}
+
+static MRESReturn ThinkPost(int controller)
+{
+	if (g_TraceThink)
+		TraceController("think.post", controller);
 	return MRES_Ignored;
 }
 

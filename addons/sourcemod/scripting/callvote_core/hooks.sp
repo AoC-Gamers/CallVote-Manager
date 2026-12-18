@@ -1,108 +1,36 @@
-static const char g_VoteHookKeys[][] = {
-	"L4D2Votes_TryCreateVote", "L4D2Votes_TryCastVote", "L4D2Votes_SendVoteFailedMessage",
-	"L4D2Votes_CancelCurrentVote", "L4D2Votes_ResetData", "L4D2Votes_VoteControllerThink"
-};
-
-DynamicDetour g_VoteDetours[sizeof(g_VoteHookKeys)];
-DHookCallback g_VotePreCallbacks[sizeof(g_VoteHookKeys)];
-DHookCallback g_VotePostCallbacks[sizeof(g_VoteHookKeys)];
-bool g_VotePreEnabled[sizeof(g_VoteHookKeys)], g_VotePostEnabled[sizeof(g_VoteHookKeys)];
 int g_ThinkingController = INVALID_ENT_REFERENCE;
 UserMsg g_VotePass, g_VoteFail, g_VoteStartMessage;
 
-bool ReadVoteProfile(GameData config, char[] profile, int profileLen, char[] error, int errorLen)
-{
-	if (config == null || !config.GetKeyValue("L4D2Votes_Profile", profile, profileLen))
-	{
-		FormatEx(error, errorLen, "[Call Vote Core] %s.txt CRC server: no verified Linux x86 profile matched", VOTE_GAMEDATA);
-		return false;
-	}
-
-	for (int i = 0; i < sizeof(g_VoteHookKeys); i++)
-	{
-		if (config.GetMemSig(g_VoteHookKeys[i]) == Address_Null)
-		{
-			FormatEx(error, errorLen, "[Call Vote Core] %s.txt Signatures '%s' [server, %s]: unresolved",
-				VOTE_GAMEDATA, g_VoteHookKeys[i], profile);
-			return false;
-		}
-	}
-	return true;
-}
-
-void InstallVoteHooks(GameData config, const char[] profile)
+void InstallVoteHooks()
 {
 	g_VotePass = GetUserMessageId("VotePass");
 	g_VoteFail = GetUserMessageId("VoteFail");
 	g_VoteStartMessage = GetUserMessageId("VoteStart");
-	if (g_VotePass == INVALID_MESSAGE_ID || g_VoteFail == INVALID_MESSAGE_ID || g_VoteStartMessage == INVALID_MESSAGE_ID)
+	if (GetUserMessageType() != UM_BitBuf || g_VotePass == INVALID_MESSAGE_ID || g_VoteFail == INVALID_MESSAGE_ID
+		|| g_VoteStartMessage == INVALID_MESSAGE_ID || g_VotePass == g_VoteFail
+		|| g_VoteStartMessage == g_VotePass || g_VoteStartMessage == g_VoteFail)
 	{
-		SetFailState("[Call Vote Core] Required vote usermessage unavailable");
+		SetFailState("[Call Vote Core] Expected distinct BitBuf messages VotePass, VoteFail and VoteStart");
 		return;
 	}
 
-	for (int i = 0; i < sizeof(g_VoteDetours); i++)
-	{
-		g_VoteDetours[i] = DynamicDetour.FromConf(config, g_VoteHookKeys[i]);
-		if (g_VoteDetours[i] == null)
-		{
-			RemoveVoteDetours();
-			SetFailState("[Call Vote Core] %s.txt Functions '%s' [server, %s]: invalid detour",
-				VOTE_GAMEDATA, g_VoteHookKeys[i], profile);
-			return;
-		}
-	}
+	SetVoteCallbacks(VoteHook_Create, RequestPre, RequestPost);
+	SetVoteCallbacks(VoteHook_Cast, BallotPre, BallotPost);
+	SetVoteCallbacks(VoteHook_Rejected, RequestRejected);
+	SetVoteCallbacks(VoteHook_Cancel, CancelVotePre);
+	SetVoteCallbacks(VoteHook_Reset, ResetVotePre);
+	SetVoteCallbacks(VoteHook_Think, ThinkPre, ThinkPost);
 
-	g_VotePreCallbacks[0] = RequestPre;
-	g_VotePreCallbacks[1] = BallotPre;
-	g_VotePreCallbacks[2] = RequestRejected;
-	g_VotePreCallbacks[3] = CancelVotePre;
-	g_VotePreCallbacks[4] = ResetVotePre;
-	g_VotePreCallbacks[5] = ThinkPre;
-	g_VotePostCallbacks[0] = RequestPost;
-	g_VotePostCallbacks[1] = BallotPost;
-	g_VotePostCallbacks[2] = INVALID_FUNCTION;
-	g_VotePostCallbacks[3] = INVALID_FUNCTION;
-	g_VotePostCallbacks[4] = INVALID_FUNCTION;
-	g_VotePostCallbacks[5] = ThinkPost;
-
-	for (int i = 0; i < sizeof(g_VoteDetours); i++)
+	char error[256];
+	if (!EnableVoteDetours(error, sizeof(error)))
 	{
-		g_VotePreEnabled[i] = g_VoteDetours[i].Enable(Hook_Pre, g_VotePreCallbacks[i]);
-		g_VotePostEnabled[i] = g_VotePreEnabled[i] && g_VotePostCallbacks[i] != INVALID_FUNCTION
-			&& g_VoteDetours[i].Enable(Hook_Post, g_VotePostCallbacks[i]);
-		if (!g_VotePreEnabled[i] || (g_VotePostCallbacks[i] != INVALID_FUNCTION && !g_VotePostEnabled[i]))
-		{
-			RemoveVoteDetours();
-			SetFailState("[Call Vote Core] %s.txt Functions '%s' [server, %s]: could not enable detour",
-				VOTE_GAMEDATA, g_VoteHookKeys[i], profile);
-			return;
-		}
+		SetFailState("[Call Vote Core] %s", error);
+		return;
 	}
 	HookUserMessage(g_VotePass, ObserveVoteResult);
 	HookUserMessage(g_VoteFail, ObserveVoteResult);
 	HookUserMessage(g_VoteStartMessage, ObserveGameStart);
-	LogMessage("[Call Vote Core] Hook profile %s installed", profile);
-}
-
-void RemoveVoteDetours()
-{
-	for (int i = sizeof(g_VoteDetours) - 1; i >= 0; i--)
-	{
-		if (g_VotePostEnabled[i])
-		{
-			if (!g_VoteDetours[i].Disable(Hook_Post, g_VotePostCallbacks[i]))
-				LogError("[Call Vote Core] Could not remove post hook: %s", g_VoteHookKeys[i]);
-			g_VotePostEnabled[i] = false;
-		}
-		if (g_VotePreEnabled[i])
-		{
-			if (!g_VoteDetours[i].Disable(Hook_Pre, g_VotePreCallbacks[i]))
-				LogError("[Call Vote Core] Could not remove pre hook: %s", g_VoteHookKeys[i]);
-			g_VotePreEnabled[i] = false;
-		}
-		delete g_VoteDetours[i];
-	}
+	LogMessage("[Call Vote Core] Installed six CVoteController detours");
 }
 
 static MRESReturn RequestPre(int controller, DHookReturn result, DHookParam params)

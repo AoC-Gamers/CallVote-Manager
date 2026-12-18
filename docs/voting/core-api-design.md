@@ -1,14 +1,25 @@
 # Core de votaciones L4D2 en SourcePawn
 
-Implementación en SourcePawn sobre DHooks para L4D2 dedicado Linux x86
-con perfil `l4d2-26770943-linux-x86`. La [sonda del controlador](../diagnostics/native-vote-probe.md)
-registró el flujo base. Una prueba del proveedor con un cliente sintético en
-SRCDS confirmó veto previo, inicio tras la aceptación, una sola papeleta
-inicial ante un intento duplicado y cierre aprobado con conteo `1–0`.
-El arranque en frío cargó Manager, Bans, Kick Limit, SQL y BanSystem
-CallVotes. Con un CRC alterado para la prueba, el Core rechazó el perfil
-antes de registrar la biblioteca y los consumidores obligatorios quedaron
-sin cargar.
+El Core y la [sonda del controlador](../diagnostics/native-vote-probe.md)
+comparten [la instalación de detours](../../addons/sourcemod/scripting/callvote_core/detours.sp).
+El gamedata identifica seis símbolos de `server` por nombre. El CRC de la
+biblioteca puede cambiar entre actualizaciones.
+
+1. En `AskPluginLoad2`, el Core resuelve las seis direcciones. Todas deben existir
+   y ser distintas antes de registrar los nativos y la biblioteca.
+2. En `OnPluginStart`, el Core exige mensajes BitBuf distintos para `VoteStart`,
+   `VotePass` y `VoteFail`. Los dos plugins comprueban que el índice de asunto,
+   el equipo y los tres conteos sean propiedades de red enteras.
+3. DHooks prepara seis detours `thiscall` con el controlador como entidad. Los
+   tipos de retorno y los parámetros se definen en SourcePawn junto a los
+   callbacks. El Core instala seis hooks previos y tres posteriores. Si falla
+   alguno, desmonta los activos en orden inverso y libera los seis handles.
+4. El Core observa los mensajes una vez instalados todos los detours. La
+   descarga retira los hooks y SourceMod libera los escuchadores de mensajes.
+
+La resolución de símbolos y la activación de DHooks comprueban la interfaz
+disponible. Un cambio de comportamiento del motor que conserve los mismos
+símbolos requiere repetir la prueba de votación.
 
 ## Responsabilidades
 
@@ -90,7 +101,7 @@ Ended_Post`. Si la primera papeleta se registra dentro de la llamada de
 inicio, captura sus datos en ese momento y los despacha después de
 `Started_Post`. Las copias para despacho sirven para ordenar callbacks y
 se liberan al entregarlos.
-La [traza en SRCDS con un cliente sintético](../diagnostics/native-vote-probe.md#perfil-de-diagnóstico)
+La [traza en SRCDS con un cliente sintético](../diagnostics/native-vote-probe.md#compatibilidad)
 confirmó ese anidamiento y mostró el resultado en el tick siguiente.
 
 El conteo se captura tras una operación confirmada del controlador o antes

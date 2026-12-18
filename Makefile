@@ -36,8 +36,8 @@ build-smx:
 .PHONY: build-vote-probe
 build-vote-probe:
 	cd "$(ROOT_DIR)" && mkdir -p "$(VOTE_PROBE_DIR)/plugins" "$(VOTE_PROBE_DIR)/gamedata" && \
-		"$(SPCOMP)" tests/runtime/l4d2_votes_probe.sp -E -o"$(VOTE_PROBE_DIR)/plugins/l4d2_votes_probe.smx" && \
-		cp tests/runtime/l4d2_votes_probe.games.txt "$(VOTE_PROBE_DIR)/gamedata/"
+		"$(SPCOMP)" tests/runtime/l4d2_votes_probe.sp -iaddons/sourcemod/scripting -E -o"$(VOTE_PROBE_DIR)/plugins/l4d2_votes_probe.smx" && \
+		cp addons/sourcemod/gamedata/l4d2_votes.games.txt "$(VOTE_PROBE_DIR)/gamedata/l4d2_votes_probe.games.txt"
 
 package-smx:
 	$(RUN) scripts/package/stage-artifact.py . "$(SMX_BUILD_DIR)" "$(SMX_COMPILE_LOG)" "$(SMX_PACKAGE_DIR)"
@@ -64,6 +64,7 @@ test-offline:
 .PHONY: test-ci
 test-ci:
 	$(RUN) -m unittest discover -s tests -p test_channel_release.py -v
+	$(RUN) -m unittest discover -s tests -p test_vote_hooks.py -v
 
 RELEASE_TAG ?= $(GITHUB_REF_NAME)
 .PHONY: resolve-release

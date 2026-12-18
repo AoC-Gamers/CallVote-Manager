@@ -51,7 +51,15 @@ para los proveedores del juego y los requisitos de ejecución.
 
 ## Pruebas
 
-Usa `make test-ci` para las pruebas del publicador con un cliente GitHub simulado. `make test-offline` añade las pruebas del resolver de identidad en JIT e intérprete y requiere la VM preparada en SteamIDTools. `STEAMIDTOOLS_ROOT` permite seleccionar ese checkout.
+`make test-ci` comprueba la correspondencia entre símbolos, funciones y fases
+de los hooks, además del publicador con un cliente GitHub simulado.
+`make build-vote-probe` compila la [sonda de SRCDS](../diagnostics/native-vote-probe.md)
+fuera del ZIP.
+
+`make test-offline` añade el resolver de identidad en JIT e intérprete.
+`STEAMIDTOOLS_ROOT` debe apuntar al entorno preparado con el SDK en
+`deps/sourcemod-linux` y la VM con nativos de cadenas de SteamIDTools en
+`deps/sourcepawn/objdir`. La VM estándar carece de esos nativos.
 
 ## CI
 

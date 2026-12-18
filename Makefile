@@ -64,6 +64,7 @@ test-offline:
 .PHONY: test-ci
 test-ci:
 	$(RUN) -m unittest discover -s tests -p test_channel_release.py -v
+	$(RUN) -m unittest discover -s tests -p test_vote_hooks.py -v
 
 RELEASE_TAG ?= $(GITHUB_REF_NAME)
 .PHONY: resolve-release

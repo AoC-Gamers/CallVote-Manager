@@ -8,6 +8,10 @@
 
 ### Cambiado
 
+- Call Vote Core y la sonda validan seis firmas, las propiedades de
+  `CVoteController` y los hooks de DHooks sin fijar el CRC del servidor.
+  Actualiza el Core junto con `l4d2_votes.games.txt`.
+
 - Call Vote Core vuelve a distribuirse como `callvote/callvote_core.smx` con
   `lechuga` como autor. Retira `l4d2_votes.smx` si instalaste esa versión.
 - El include público vuelve a llamarse `callvote_core.inc`. Para recompilar

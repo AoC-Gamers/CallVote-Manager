@@ -2,19 +2,6 @@
 {
 	"left4dead2"
 	{
-		"CRC"
-		{
-			"server"
-			{
-				"linux"		"9960A100"
-			}
-		}
-
-		"Keys"
-		{
-			"L4D2Votes_Profile"		"l4d2-26770943-linux-x86"
-		}
-
 		"Signatures"
 		{
 			"L4D2Votes_TryCreateVote"
@@ -46,89 +33,6 @@
 			{
 				"library"	"server"
 				"linux"		"@_ZN15CVoteController19VoteControllerThinkEv"
-			}
-		}
-
-		"Functions"
-		{
-			"L4D2Votes_TryCreateVote"
-			{
-				"signature"	"L4D2Votes_TryCreateVote"
-				"callconv"	"thiscall"
-				"return"	"bool"
-				"this"		"entity"
-				"arguments"
-				{
-					"caller"
-					{
-						"type"	"int"
-					}
-					"issue"
-					{
-						"type"	"charptr"
-					}
-					"argument"
-					{
-						"type"	"charptr"
-					}
-				}
-			}
-			"L4D2Votes_TryCastVote"
-			{
-				"signature"	"L4D2Votes_TryCastVote"
-				"callconv"	"thiscall"
-				"return"	"int"
-				"this"		"entity"
-				"arguments"
-				{
-					"client"
-					{
-						"type"	"int"
-					}
-					"choice"
-					{
-						"type"	"charptr"
-					}
-				}
-			}
-			"L4D2Votes_SendVoteFailedMessage"
-			{
-				"signature"	"L4D2Votes_SendVoteFailedMessage"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-				"arguments"
-				{
-					"client"
-					{
-						"type"	"cbaseentity"
-					}
-					"reason"
-					{
-						"type"	"int"
-					}
-				}
-			}
-			"L4D2Votes_CancelCurrentVote"
-			{
-				"signature"	"L4D2Votes_CancelCurrentVote"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-			}
-			"L4D2Votes_ResetData"
-			{
-				"signature"	"L4D2Votes_ResetData"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-			}
-			"L4D2Votes_VoteControllerThink"
-			{
-				"signature"	"L4D2Votes_VoteControllerThink"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
 			}
 		}
 	}

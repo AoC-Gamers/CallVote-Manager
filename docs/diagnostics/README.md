@@ -1,7 +1,7 @@
 # Diagnostico de votaciones L4D2
 
 La [sonda del controlador](native-vote-probe.md) contrasta las señales del
-juego con las llamadas al controlador para un perfil Linux x86.
+juego con las llamadas al controlador en L4D2 dedicado Linux x86.
 
 `callvote_testing.sp` es un observador para pruebas privadas. Requiere
 `callvote/callvote_core.smx`, no bloquea comandos ni modifica votos y queda fuera del

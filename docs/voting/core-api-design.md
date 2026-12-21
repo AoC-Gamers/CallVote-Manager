@@ -38,7 +38,7 @@ concreta de DHooks al observar ese flujo.
   y se encargan de las restricciones, las estadísticas y la persistencia.
 
 La versión mayor entrega una biblioteca nueva y sus consumidores
-recompilados. El proveedor conserva el nombre `callvote_core.smx`. Los nombres públicos son `l4d2_votes`
+recompilados. El proveedor conserva el nombre `callvote_core.smx`. Los nombres públicos son `callvote_core`
 para la biblioteca y `callvote_core.inc` para su include público.
 
 ## Solicitudes, votaciones e identidad
@@ -64,11 +64,11 @@ las conversiones a otras formas de SteamID y de su representación en SQL.
 
 | Forward | Contrato |
 |---|---|
-| `L4D2Votes_OnRequest_Pre(requestId)` | Único punto de decisión síncrono, antes de que la solicitud cambie el estado del juego. `Plugin_Continue` permite que el motor la evalúe. `Plugin_Handled` o `Plugin_Stop` la vetan. |
-| `L4D2Votes_OnRequest_Post(requestId, outcome, voteId)` | Un resultado por solicitud. Estados `Accepted`, `RejectedByGame`, `BlockedByPlugin` y `Unconfirmed`. Solo `Accepted` tiene `voteId`. El rechazo del motor requiere una señal verificada. |
-| `L4D2Votes_OnStarted_Post(voteId, requestId)` | El controlador confirmó el inicio. Se emite una vez, incluso para un voto que nace en el juego. |
-| `L4D2Votes_OnBallot_Post(voteId, client, accountId, choice)` | El controlador registró una papeleta. Incluye la inicial si el motor la registra. `client` puede ser cero si la persona se desconectó antes del despacho. |
-| `L4D2Votes_OnEnded_Post(voteId, outcome, yes, no, eligible)` | Un cierre por voto iniciado. Devuelve el resultado y la última lectura fiable del conteo. |
+| `CallVoteCore_OnRequest_Pre(requestId)` | Único punto de decisión síncrono, antes de que la solicitud cambie el estado del juego. `Plugin_Continue` permite que el motor la evalúe. `Plugin_Handled` o `Plugin_Stop` la vetan. |
+| `CallVoteCore_OnRequest_Post(requestId, outcome, voteId)` | Un resultado por solicitud. Estados `Accepted`, `RejectedByGame`, `BlockedByPlugin` y `Unconfirmed`. Solo `Accepted` tiene `voteId`. El rechazo del motor requiere una señal verificada. |
+| `CallVoteCore_OnStarted_Post(voteId, requestId)` | El controlador confirmó el inicio. Se emite una vez, incluso para un voto que nace en el juego. |
+| `CallVoteCore_OnBallot_Post(voteId, client, accountId, choice)` | El controlador registró una papeleta. Incluye la inicial si el motor la registra. `client` puede ser cero si la persona se desconectó antes del despacho. |
+| `CallVoteCore_OnEnded_Post(voteId, outcome, yes, no, eligible)` | Un cierre por voto iniciado. Devuelve el resultado y la última lectura fiable del conteo. |
 
 El primer veto termina la evaluación y su plugin puede asociar un mensaje
 propio al `requestId`. Si un callback de política falla, el Core registra
@@ -77,21 +77,23 @@ Los callbacks `_Post` pueden consultar el contexto con la decisión ya tomada.
 
 Natives de consulta
 
-- `L4D2Votes_GetRequest` devuelve el tipo, argumento, iniciador y objetivo
-  capturados. Durante el resultado también expone un motivo del motor si se
-  pudo verificar.
-- `L4D2Votes_GetVote` devuelve el contexto del voto, el tipo, su alcance,
-  los participantes y el controlador lógico por equipo.
-- `L4D2Votes_GetTally` devuelve los conteos de la notificación o la última lectura disponible.
-- `L4D2Votes_FindNextActiveVote` enumera los votos activos por ID para un
+- `CallVoteCore_GetRequest(requestId, request)` escribe en `CallVoteCoreRequest` el
+  iniciador, el objetivo, sus AccountID, el tipo, el argumento y el motivo
+  de rechazo del motor (`-1` si se desconoce).
+- `CallVoteCore_GetVote(voteId, vote)` escribe en `CallVoteCoreInfo` el ID de la
+  solicitud, el iniciador, el objetivo, sus AccountID, el tipo, el argumento
+  y el equipo. El contexto privado y los conteos se mantienen separados.
+- `CallVoteCore_GetTally` devuelve los conteos de la notificación o la última lectura disponible.
+- `CallVoteCore_FindNextActiveVote` enumera los votos activos por ID para un
   consumidor cargado tarde. Devuelve cero al terminar.
 
 El contexto de la solicitud se puede consultar desde `_Pre` hasta su
 `_Post`, inclusive. El del voto se puede consultar desde el primer forward
 que entrega su ID hasta el retorno de `OnEnded_Post`. Los consumidores
 copian durante esos callbacks los datos que necesitan para trabajo diferido.
-`GetRequest` y `GetVote` devuelven `false` si el ID ya caducó y conservan
-las salidas del llamador.
+`GetRequest` y `GetVote` devuelven `false` si el ID caducó, la cantidad de
+argumentos difiere o el tamaño en celdas es incompatible. En estos casos
+conservan la salida del llamador.
 
 ## Orden y límites del Core
 

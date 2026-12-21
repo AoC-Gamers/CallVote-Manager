@@ -10,8 +10,8 @@ enum
 };
 
 static const char g_VoteHookKeys[][] = {
-	"L4D2Votes_TryCreateVote", "L4D2Votes_TryCastVote", "L4D2Votes_SendVoteFailedMessage",
-	"L4D2Votes_CancelCurrentVote", "L4D2Votes_ResetData", "L4D2Votes_VoteControllerThink"
+	"CallVoteCore_TryCreateVote", "CallVoteCore_TryCastVote", "CallVoteCore_SendVoteFailedMessage",
+	"CallVoteCore_CancelCurrentVote", "CallVoteCore_ResetData", "CallVoteCore_VoteControllerThink"
 };
 
 static Address g_VoteTargets[sizeof(g_VoteHookKeys)];

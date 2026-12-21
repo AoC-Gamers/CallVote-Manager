@@ -5,23 +5,18 @@
 #include <colors>
 #include <left4dhooks>
 #include <callvote_core>
-#include <callvote_localizer>
 #include <language_manager>
 #include <campaign_manager>
 
-#undef REQUIRE_PLUGIN
+#undef REQUIRE_EXTENSIONS
 #include <builtinvotes>
-#define REQUIRE_PLUGIN
+#define REQUIRE_EXTENSIONS
 
-#define PLUGIN_VERSION "2.2.1"
-#define CVM_LOG_TAG "CVM"
-#define CVM_LOG_FILE "callvote_manager.log"
-#define CALLVOTE_BUILTINVOTES_LIBRARY "BuiltinVotes"
+#define PLUGIN_VERSION "2.2.3"
+#define CALLVOTE_BUILTINVOTES_LIBRARY "builtinvotes"
 
 ConVar
 	g_cvarEnable,
-	g_cvarLogMode,
-	g_cvarDebugMask,
 	g_cvarAnnouncer,
 	g_cvarProgress,
 	g_cvarProgressAnonymous,
@@ -57,33 +52,9 @@ enum VoteRestrictionType
 }
 
 Localizer g_loc;
-CallVoteLogger g_Log = null;
+CallVoteLogger g_Log;
 int g_iFlagsAdmin;
-enum struct ManagerRuntimeState
-{
-	bool lateLoad;
-	bool hasBuiltinVotes;
-
-	void Reset()
-	{
-		this.lateLoad = false;
-		this.hasBuiltinVotes = false;
-	}
-
-	void DetectLibraries()
-	{
-		this.hasBuiltinVotes = LibraryExists(CALLVOTE_BUILTINVOTES_LIBRARY);
-	}
-
-	void SetLibraryAvailability(const char[] name, bool available)
-	{
-		if (!StrEqual(name, CALLVOTE_BUILTINVOTES_LIBRARY))
-			return;
-		this.hasBuiltinVotes = available;
-	}
-}
-
-ManagerRuntimeState g_Runtime;
+bool g_bHasBuiltinVotes;
 float g_fLastVote = -1.0;
 enum struct CVMRejection
 {
@@ -122,61 +93,37 @@ void CVM_ClearVoteState()
 	g_Rejections.Clear();
 }
 
-methodmap CVMLog
-{
-	public static void Debug(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_Core, "Core", "%s", sFormat);
-	}
-
-	public static void Localization(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_Localization, "Localization", "%s", sFormat);
-	}
-}
-
-#define CVLog CVMLog
-
 #include "callvote_manager/printlocalized.sp"
 #include "callvote_manager/policy.sp"
 
 public Plugin myinfo =
 {
 	name = "Call Vote Manager",
-	author = "lechuga",
+	author = "AoC-gamers",
 	description = "Policy and announcements for Call Vote Core",
 	version = PLUGIN_VERSION,
 	url = "https://github.com/AoC-Gamers/CallVote-Manager"
 };
 
-public APLRes AskPluginLoad2(Handle hMyself, bool bLate, char[] sError, int iErr_max)
-{
-	g_Runtime.Reset();
-	g_Runtime.lateLoad = bLate;
-	return APLRes_Success;
-}
-
 public void OnPluginStart()
 {
 	g_loc = new Localizer();
 
-	LoadTranslation("callvote_manager.phrases");
-	LoadTranslation("callvote_common.phrases");
+	static const char translations[][] = { "callvote_manager.phrases", "callvote_common.phrases" };
+	char path[PLATFORM_MAX_PATH];
+	for (int i = 0; i < sizeof(translations); i++)
+	{
+		BuildPath(Path_SM, path, sizeof(path), "translations/%s.txt", translations[i]);
+		if (!FileExists(path))
+			SetFailState("Missing translation file %s.txt", translations[i]);
+
+		LoadTranslations(translations[i]);
+	}
 
 	g_cvarEnable = CreateConVar("sm_cvm_enable", "1", "Enable callvote_manager default policy and UX", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_cvarLogMode = CallVoteEnsureLogModeConVar();
-	g_cvarDebugMask = CreateConVar("sm_cvm_debug_mask", "0", "Debug mask for callvote_manager. Core=1 Localization=128 All=129.", FCVAR_NONE, true, 0.0, true, 129.0);
-	g_Log = new CallVoteLogger(CVM_LOG_TAG, CVM_LOG_FILE, g_cvarLogMode, g_cvarDebugMask);
+	ConVar logMode = CreateConVar("sm_cv_log_mode", "0", "CallVote suite log mode. 0=off, 1=normal, 2=debug.", FCVAR_NONE, true, 0.0, true, 2.0);
+	ConVar debugMask = CreateConVar("sm_cvm_debug_mask", "0", "Debug mask for callvote_manager. Core=1 Localization=128 All=129.", FCVAR_NONE, true, 0.0, true, 129.0);
+	g_Log.Init("CVM", "callvote_manager.log", logMode, debugMask);
 
 	g_cvarAnnouncer = CreateConVar("sm_cvm_announcer", "1", "Announce voting calls", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 	g_cvarProgress = CreateConVar("sm_cvm_progress", "1", "Show voting progress", FCVAR_NOTIFY, true, 0.0, true, 1.0);
@@ -207,7 +154,7 @@ public void OnPluginStart()
 
 	g_Rejections = new ArrayList(sizeof(CVMRejection));
 	g_VoteProgress = new ArrayList(sizeof(CVMVoteProgress));
-	CallVoteAutoExecConfig(true, "callvote_manager");
+	AutoExecConfig(false, "callvote_manager");
 	g_fLastVote = -1.0;
 	CVM_ClearVoteState();
 }
@@ -215,25 +162,27 @@ public void OnPluginStart()
 public void OnPluginEnd()
 {
 	if (g_loc != null)
-		delete g_loc;
-
-	if (g_Log != null)
-		delete g_Log;
+	{
+		g_loc.Close();
+		g_loc = null;
+	}
 }
 
 public void OnAllPluginsLoaded()
 {
-	g_Runtime.DetectLibraries();
+	g_bHasBuiltinVotes = LibraryExists(CALLVOTE_BUILTINVOTES_LIBRARY);
 }
 
 public void OnLibraryRemoved(const char[] name)
 {
-	g_Runtime.SetLibraryAvailability(name, false);
+	if (StrEqual(name, CALLVOTE_BUILTINVOTES_LIBRARY, false))
+		g_bHasBuiltinVotes = false;
 }
 
 public void OnLibraryAdded(const char[] name)
 {
-	g_Runtime.SetLibraryAvailability(name, true);
+	if (StrEqual(name, CALLVOTE_BUILTINVOTES_LIBRARY, false))
+		g_bHasBuiltinVotes = true;
 }
 
 public void OnMapStart()
@@ -254,17 +203,12 @@ public void ConVarChanged_Enable(ConVar convar, const char[] oldValue, const cha
 
 public void OnConfigsExecuted()
 {
-	EnsureCallVoteDebugLogFolderForMode(g_cvarLogMode);
-
-	char sDebugPath[PLATFORM_MAX_PATH];
-	BuildCallVoteDebugLogPath(CVM_LOG_FILE, sDebugPath, sizeof(sDebugPath));
-
-	CVLog.Debug(
+	g_Log.Debug(CVLogMask_Core, "Core",
 		"[OnConfigsExecuted] mode=%d mask=%d announcer=%d path=%s",
-		g_cvarLogMode != null ? g_cvarLogMode.IntValue : -1,
-		g_cvarDebugMask != null ? g_cvarDebugMask.IntValue : -1,
+		g_Log.mode.IntValue,
+		g_Log.mask.IntValue,
 		g_cvarAnnouncer != null && g_cvarAnnouncer.BoolValue ? 1 : 0,
-		sDebugPath
+		g_Log.debugPath
 	);
 }
 
@@ -275,38 +219,35 @@ public void ConVarChanged_AdminImmunity(Handle hConVar, const char[] sOldValue, 
 	g_iFlagsAdmin = ReadFlagString(sTempAdmin);
 }
 
-public Action L4D2Votes_OnRequest_Pre(int requestId)
+public Action CallVoteCore_OnRequest_Pre(int requestId)
 {
 	if (!g_cvarEnable.BoolValue)
 		return Plugin_Continue;
 
-	int client, callerAccountId, target, targetAccountId, engineReason;
-	TypeVotes voteType;
-	char argument[128];
-	if (!L4D2Votes_GetRequest(requestId, client, callerAccountId, voteType, target, targetAccountId, argument, sizeof(argument), engineReason)
-		|| voteType == TypeVotes_Size)
+	CallVoteCoreRequest request;
+	if (!CallVoteCore_GetRequest(requestId, request)
+		|| request.type == TypeVotes_Size)
 		return Plugin_Continue;
 
 	int cooldownSeconds;
-	VoteRestrictionType restriction = CVM_MatchesSnapshotClient(client, callerAccountId)
-		? ValidateCallerState(client, cooldownSeconds) : VoteRestriction_InvalidCaller;
+	VoteRestrictionType restriction = ValidateCallerState(request.caller, request.callerAccountId, cooldownSeconds);
 	if (restriction == VoteRestriction_None)
-		restriction = voteType == Kick && !CVM_MatchesSnapshotClient(target, targetAccountId)
-			? VoteRestriction_Target : ValidateVote(client, voteType, target, argument);
+		restriction = request.type == Kick && !CVM_MatchesSnapshotClient(request.target, request.targetAccountId)
+			? VoteRestriction_Target : ValidateVote(request.caller, request.type, request.target, request.argument);
 	if (restriction == VoteRestriction_None)
 		return Plugin_Continue;
 
 	CVMRejection pending;
 	pending.requestId = requestId;
-	pending.callerSerial = CVM_IsLiveClient(client) ? GetClientSerial(client) : 0;
-	pending.targetSerial = CVM_IsLiveClient(target) ? GetClientSerial(target) : 0;
+	pending.callerSerial = CVM_IsLiveClient(request.caller) ? GetClientSerial(request.caller) : 0;
+	pending.targetSerial = CVM_IsLiveClient(request.target) ? GetClientSerial(request.target) : 0;
 	pending.cooldown = cooldownSeconds;
 	pending.restriction = restriction;
 	g_Rejections.PushArray(pending, sizeof(pending));
 	return Plugin_Handled;
 }
 
-public void L4D2Votes_OnRequest_Post(int requestId, L4D2VoteRequestResult result, int voteId)
+public void CallVoteCore_OnRequest_Post(int requestId, CallVoteCoreRequestResult result, int voteId)
 {
 	int index = g_Rejections.FindValue(requestId);
 	if (index < 0)
@@ -315,59 +256,56 @@ public void L4D2Votes_OnRequest_Post(int requestId, L4D2VoteRequestResult result
 	CVMRejection pending;
 	g_Rejections.GetArray(index, pending, sizeof(pending));
 	g_Rejections.Erase(index);
-	if (!g_cvarEnable.BoolValue || result != L4D2VoteRequest_BlockedByPlugin || pending.callerSerial == 0)
+	if (!g_cvarEnable.BoolValue || result != CallVoteCoreRequest_BlockedByPlugin || pending.callerSerial == 0)
 		return;
 
-	int client, callerAccountId, target, targetAccountId, engineReason;
-	TypeVotes voteType;
-	char argument[128];
-	if (!L4D2Votes_GetRequest(requestId, client, callerAccountId, voteType, target, targetAccountId, argument, sizeof(argument), engineReason)
-		|| GetClientFromSerial(pending.callerSerial) != client || !CVM_MatchesSnapshotClient(client, callerAccountId))
+	CallVoteCoreRequest request;
+	if (!CallVoteCore_GetRequest(requestId, request)
+		|| GetClientFromSerial(pending.callerSerial) != request.caller || !CVM_MatchesSnapshotClient(request.caller, request.callerAccountId))
 		return;
 
 	int feedbackTarget = pending.targetSerial != 0 ? GetClientFromSerial(pending.targetSerial) : 0;
-	if (!CVM_MatchesSnapshotClient(feedbackTarget, targetAccountId))
+	if (!CVM_MatchesSnapshotClient(feedbackTarget, request.targetAccountId))
 		feedbackTarget = 0;
-	SendRestrictionFeedback(client, pending.restriction, voteType, feedbackTarget, pending.cooldown);
+	SendRestrictionFeedback(request.caller, pending.restriction, request.type, feedbackTarget, pending.cooldown);
 }
 
-public void L4D2Votes_OnStarted_Post(int sessionId, int requestId)
+public void CallVoteCore_OnStarted_Post(int sessionId, int requestId)
 {
 	if (!g_cvarEnable.BoolValue)
 		return;
 
-	int callerClient, callerAccountId, targetClient, targetAccountId, team;
-	TypeVotes voteType;
-	char argument[64];
-	if (!L4D2Votes_GetVote(sessionId, requestId, callerClient, callerAccountId, voteType, targetClient, targetAccountId, argument, sizeof(argument), team))
+	CallVoteCoreInfo vote;
+	if (!CallVoteCore_GetVote(sessionId, vote))
 		return;
 
 	g_fLastVote = GetEngineTime();
 	CVMVoteProgress progress;
 	progress.voteId = sessionId;
-	progress.initialYesCallerSerial = CVM_MatchesSnapshotClient(callerClient, callerAccountId) ? GetClientSerial(callerClient) : 0;
+	bool validCaller = CVM_MatchesSnapshotClient(vote.caller, vote.callerAccountId);
+	progress.initialYesCallerSerial = validCaller ? GetClientSerial(vote.caller) : 0;
 	g_VoteProgress.PushArray(progress, sizeof(progress));
 
-	if (!g_cvarAnnouncer.BoolValue || !CVM_MatchesSnapshotClient(callerClient, callerAccountId))
+	if (!g_cvarAnnouncer.BoolValue || !validCaller)
 		return;
 
-	switch (voteType)
+	switch (vote.type)
 	{
-		case ChangeDifficulty: PrintLocalizedDifficulty(argument, callerClient);
-		case RestartGame: PrintLocalizedRestartGame(callerClient);
+		case ChangeDifficulty: PrintLocalizedDifficulty(vote.argument, vote.caller);
+		case RestartGame: PrintLocalizedRestartGame(vote.caller);
 		case Kick:
 		{
-			if (CVM_MatchesSnapshotClient(targetClient, targetAccountId))
-				PrintLocalizedKick(callerClient, targetClient);
+			if (CVM_MatchesSnapshotClient(vote.target, vote.targetAccountId))
+				PrintLocalizedKick(vote.caller, vote.target);
 		}
-		case ChangeMission: PrintLocalizedMissionName(argument, callerClient);
-		case ReturnToLobby: PrintLocalizedReturnToLobby(callerClient);
-		case ChangeChapter: PrintLocalizedChapterName(argument, callerClient);
-		case ChangeAllTalk: PrintLocalizedAllTalk(callerClient);
+		case ChangeMission: PrintLocalizedMissionName(vote.argument, vote.caller);
+		case ReturnToLobby: PrintLocalizedReturnToLobby(vote.caller);
+		case ChangeChapter: PrintLocalizedChapterName(vote.argument, vote.caller);
+		case ChangeAllTalk: PrintLocalizedAllTalk(vote.caller);
 	}
 }
 
-public void L4D2Votes_OnBallot_Post(int sessionId, int client, int accountId, L4D2VoteChoice choice)
+public void CallVoteCore_OnBallot_Post(int sessionId, int client, int accountId, CallVoteCoreChoice choice)
 {
 	int index = g_VoteProgress.FindValue(sessionId);
 	if (!g_cvarEnable.BoolValue || index < 0 || !CVM_MatchesSnapshotClient(client, accountId))
@@ -375,7 +313,7 @@ public void L4D2Votes_OnBallot_Post(int sessionId, int client, int accountId, L4
 
 	CVMVoteProgress progress;
 	g_VoteProgress.GetArray(index, progress, sizeof(progress));
-	bool votedYes = choice == L4D2VoteChoice_Yes;
+	bool votedYes = choice == CallVoteCoreChoice_Yes;
 	// The engine's initial Yes is covered by the announcement, even when progress is disabled.
 	if (votedYes && progress.initialYesCallerSerial != 0 && GetClientSerial(client) == progress.initialYesCallerSerial)
 	{
@@ -392,7 +330,7 @@ public void L4D2Votes_OnBallot_Post(int sessionId, int client, int accountId, L4
 	bool anonymous = g_cvarProgressAnonymous.BoolValue;
 	for (int recipient = 1; recipient <= MaxClients; recipient++)
 	{
-		if (!IsClientInGame(recipient) || IsFakeClient(recipient))
+		if (!IsValidClient(recipient))
 			continue;
 		if (!Lang_GetLocalizedTeamName(voterTeam, recipient, teamName, sizeof(teamName), g_loc))
 		{
@@ -412,7 +350,7 @@ public void L4D2Votes_OnBallot_Post(int sessionId, int client, int accountId, L4
 	}
 }
 
-public void L4D2Votes_OnEnded_Post(int sessionId, L4D2VoteResult result, int yesCount, int noCount, int potentialVotes)
+public void CallVoteCore_OnEnded_Post(int sessionId, CallVoteCoreResult result, int yesCount, int noCount, int potentialVotes)
 {
 	int index = g_VoteProgress.FindValue(sessionId);
 	if (index >= 0)
@@ -436,7 +374,7 @@ bool HasAdminFlags(int client, int flags = 0)
 
 bool IsAdmin(int client)
 {
-	CVLog.Debug("[IsAdmin] Checking client=%d for admin immunity flags: %d", client, g_iFlagsAdmin);
+	g_Log.Debug(CVLogMask_Core, "Core", "[IsAdmin] Checking client=%d for admin immunity flags: %d", client, g_iFlagsAdmin);
 	return HasAdminFlags(client, g_iFlagsAdmin);
 }
 

@@ -5,15 +5,14 @@
 #include <sdktools>
 #include <callvote_core>
 
-#define CVT_LOG_FILE "callvote_testing.log"
 #define CVT_MISSING_INT 2147483647
 
-ConVar g_cvEnabled, g_cvLogMode, g_cvDebugMask, g_cvChat;
+ConVar g_cvEnabled, g_cvChat;
 ConVar g_cvEvents[7], g_cvMessages[5];
 ConVar g_cvController, g_cvConVars, g_cvBallot;
 ConVar g_cvListenerVote, g_cvListenerCallVote;
 ConVar g_cvForwardStart, g_cvForwardPreStart, g_cvForwardRequestPost, g_cvForwardEnd;
-char g_LogPath[PLATFORM_MAX_PATH];
+CallVoteLogger g_Log;
 bool g_bLogReady;
 int g_Sequence;
 
@@ -34,28 +33,25 @@ public Plugin myinfo = {
 	name = "Call Vote Testing",
 	author = "lechuga",
 	description = "Observes voting commands, engine signals and core forwards without changing votes",
-	version = "3.0.0",
+	version = "3.0.1",
 	url = "https://github.com/AoC-Gamers/CallVote-Manager"
 };
 
 public void OnPluginStart()
 {
 	g_cvEnabled = CreateConVar("sm_cvt_enable", "1", "Enable vote diagnostics", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvLogMode = CreateConVar("sm_cvt_log_mode", "2", "Tester file logging, independent of sm_cv_log_mode: 0=off, 1=normal, 2=debug (mask applies)", FCVAR_NONE, true, 0.0, true, 2.0);
-	g_cvDebugMask = CreateConVar("sm_cvt_debug_mask", "1", "Diagnostic mask: Core=1 (vote trace)", FCVAR_NONE, true, 0.0, true, 255.0);
+	ConVar logMode = CreateConVar("sm_cvt_log_mode", "2", "Tester file logging, independent of sm_cv_log_mode: 0=off, 1=normal, 2=debug (mask applies)", FCVAR_NONE, true, 0.0, true, 2.0);
+	ConVar debugMask = CreateConVar("sm_cvt_debug_mask", "1", "Diagnostic mask: Core=1 (vote trace)", FCVAR_NONE, true, 0.0, true, 255.0);
 	g_cvChat = CreateConVar("sm_cvt_chat", "0", "Also display traces in chat (deferred, for private tests)", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvBallot = CreateConVar("sm_cvt_forwardballot", "1", "Observe L4D2Votes_OnBallot_Post", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvBallot = CreateConVar("sm_cvt_forwardballot", "1", "Observe CallVoteCore_OnBallot_Post", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_cvController = CreateConVar("sm_cvt_controller", "1", "Capture vote_controller immediately and after voting signals", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_cvConVars = CreateConVar("sm_cvt_convars", "1", "Capture voting ConVars on requests, starts, failures and manual snapshots", FCVAR_NONE, true, 0.0, true, 1.0);
-	BuildCallVoteDebugLogPath(CVT_LOG_FILE, g_LogPath, sizeof(g_LogPath));
-	if (EnsureCallVoteParentFolderForFile(g_LogPath))
-	{
-		File file = OpenFile(g_LogPath, "a");
-		g_bLogReady = file != null;
-		delete file;
-	}
+	g_Log.Init("CVT", "callvote_testing.log", logMode, debugMask);
+	File file = OpenFile(g_Log.debugPath, "a");
+	g_bLogReady = file != null;
+	delete file;
 	if (!g_bLogReady)
-		LogError("[CVT] log_init_failed path=%s; console capture remains available", g_LogPath);
+		LogError("[CVT] log_init_failed path=%s; console capture remains available", g_Log.debugPath);
 
 	for (int i = 0; i < sizeof(g_EventNames); i++)
 	{
@@ -74,10 +70,10 @@ public void OnPluginStart()
 	}
 	g_cvListenerVote = CreateConVar("sm_cvt_listenervote", "1", "Observe Vote command attempts", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_cvListenerCallVote = CreateConVar("sm_cvt_listenercallvote", "1", "Observe callvote command attempts", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardStart = CreateConVar("sm_cvt_forwardmanager", "1", "Observe L4D2Votes_OnStarted_Post", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardPreStart = CreateConVar("sm_cvt_forwardprestart", "1", "Observe L4D2Votes_OnRequest_Pre", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardRequestPost = CreateConVar("sm_cvt_forwardrequestpost", "1", "Observe L4D2Votes_OnRequest_Post", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_cvForwardEnd = CreateConVar("sm_cvt_forwardend", "1", "Observe L4D2Votes_OnEnded_Post", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardStart = CreateConVar("sm_cvt_forwardmanager", "1", "Observe CallVoteCore_OnStarted_Post", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardPreStart = CreateConVar("sm_cvt_forwardprestart", "1", "Observe CallVoteCore_OnRequest_Pre", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardRequestPost = CreateConVar("sm_cvt_forwardrequestpost", "1", "Observe CallVoteCore_OnRequest_Post", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvForwardEnd = CreateConVar("sm_cvt_forwardend", "1", "Observe CallVoteCore_OnEnded_Post", FCVAR_NONE, true, 0.0, true, 1.0);
 	AddCommandListener(Listener_Vote, "Vote");
 	AddCommandListener(Listener_CallVote, "callvote");
 	RegAdminCmd("sm_cvt_status", Command_Status, ADMFLAG_ROOT, "Show diagnostic configuration and trace path");
@@ -94,11 +90,12 @@ void Trace(const char[] source, const char[] format, any ...)
 	ReplaceString(payload, sizeof(payload), "\n", "\\n");
 	ReplaceString(payload, sizeof(payload), "\r", "\\r");
 	GetCurrentMap(map, sizeof(map));
-	FormatEx(line, sizeof(line), "seq=%d tick=%d engine=%.6f unix=%d session=%d map=%s source=%s %s", ++g_Sequence, GetGameTickCount(), GetEngineTime(), GetTime(), StrEqual(source, "OnPluginEnd") ? -1 : L4D2Votes_FindNextActiveVote(), map, source, payload);
+	FormatEx(line, sizeof(line), "seq=%d tick=%d engine=%.6f unix=%d session=%d map=%s source=%s %s", ++g_Sequence, GetGameTickCount(), GetEngineTime(), GetTime(), StrEqual(source, "OnPluginEnd") ? -1 : CallVoteCore_FindNextActiveVote(), map, source, payload);
 	PrintToServer("[CVT] %s", line);
 	// Test capture must not stop when a game-mode config changes the suite log mode.
-	if (g_bLogReady && (g_cvLogMode.IntValue == 1 || CallVoteDebugMaskEnabled(g_cvLogMode, g_cvDebugMask, CVLogMask_Core)))
-		LogToFileEx(g_LogPath, "[CVT][Core] %s", line);
+	if (g_bLogReady && (g_Log.mode.IntValue == view_as<int>(CVLogMode_Normal)
+		|| g_Log.IsDebugEnabled(CVLogMask_Core)))
+		g_Log.Write(g_Log.debugPath, "Core", line);
 	if (g_cvChat.BoolValue && !StrEqual(source, "vote_controller") && !StrEqual(source, "vote_roster") && !StrEqual(source, "vote_convar"))
 	{
 		DataPack pack;
@@ -186,7 +183,7 @@ void ObserveController(const char[] signal)
 {
 	if (!g_cvEnabled.BoolValue || !g_cvController.BoolValue)
 		return;
-	int originSeq = g_Sequence, originTick = GetGameTickCount(), originSession = L4D2Votes_FindNextActiveVote();
+	int originSeq = g_Sequence, originTick = GetGameTickCount(), originSession = CallVoteCore_FindNextActiveVote();
 	SnapshotController(signal, "immediate", originSeq, originTick, originSession);
 	// One-shot samples only; the engine or another plugin may update the entity later.
 	for (int i = 0; i < 2; i++)
@@ -228,19 +225,24 @@ void SnapshotConVars(const char[] signal)
 		"mp_gamemode", "sv_alltalk"
 	};
 	static const char pluginNames[][] = {
-		"sm_l4d2_votes_enable", "sm_cvm_enable", "sm_cvm_all_talk",
+		"sm_callvote_core_enable", "sm_cvm_enable", "sm_cvm_all_talk",
 		"sm_cvm_builtin_vote", "sm_cvkl_enable", "sm_cvkl_kicklimit", "l4d_votepoll_fix_version"
 	};
+	static ConVar engineVars[sizeof(engineNames)];
 	for (int i = 0; i < sizeof(engineNames); i++)
-		TraceConVar(signal, engineNames[i], false);
+	{
+		if (engineVars[i] == null)
+			engineVars[i] = FindConVar(engineNames[i]);
+		TraceConVar(signal, engineNames[i], engineVars[i]);
+	}
+	// Optional providers can appear or disappear between captures.
 	for (int i = 0; i < sizeof(pluginNames); i++)
-		TraceConVar(signal, pluginNames[i], true);
+		TraceConVar(signal, pluginNames[i], FindConVar(pluginNames[i]));
 }
 
-void TraceConVar(const char[] signal, const char[] name, bool optional)
+void TraceConVar(const char[] signal, const char[] name, ConVar variable)
 {
-	ConVar variable = FindConVar(name);
-	if (optional && variable == null)
+	if (variable == null)
 	{
 		Trace("vote_convar", "signal=%s name=%s value=<absent>", signal, name);
 		return;
@@ -451,46 +453,43 @@ void TraceCommand(int client, const char[] command, int argc)
 		SnapshotConVars(command);
 }
 
-public Action L4D2Votes_OnRequest_Pre(int requestId)
+public Action CallVoteCore_OnRequest_Pre(int requestId)
 {
 	if (!g_cvForwardPreStart.BoolValue)
 		return Plugin_Continue;
 
-	int client, accountId, target, targetAccountId, engineReason;
-	TypeVotes type;
-	char argument[128], callerInfo[256], targetInfo[256];
-	if (L4D2Votes_GetRequest(requestId, client, accountId, type, target, targetAccountId, argument, sizeof(argument), engineReason))
+	CallVoteCoreRequest request;
+	char callerInfo[256], targetInfo[256];
+	if (CallVoteCore_GetRequest(requestId, request))
 	{
-		DescribeClient(client, callerInfo, sizeof(callerInfo));
-		DescribeClient(target, targetInfo, sizeof(targetInfo));
-		Trace("L4D2Votes_OnRequest_Pre", "request_id=%d type=%d caller_accountid=%d target_accountid=%d arg=%s caller={%s} target={%s}",
-			requestId, type, accountId, targetAccountId, argument, callerInfo, targetInfo);
+		DescribeClient(request.caller, callerInfo, sizeof(callerInfo));
+		DescribeClient(request.target, targetInfo, sizeof(targetInfo));
+		Trace("CallVoteCore_OnRequest_Pre", "request_id=%d type=%d caller_accountid=%d target_accountid=%d arg=%s caller={%s} target={%s}",
+			requestId, request.type, request.callerAccountId, request.targetAccountId, request.argument, callerInfo, targetInfo);
 	}
 	return Plugin_Continue;
 }
 
-public void L4D2Votes_OnRequest_Post(int requestId, L4D2VoteRequestResult result, int voteId)
+public void CallVoteCore_OnRequest_Post(int requestId, CallVoteCoreRequestResult result, int voteId)
 {
 	if (!g_cvForwardRequestPost.BoolValue)
 		return;
 
-	int client, accountId, target, targetAccountId, engineReason;
-	TypeVotes type;
-	char argument[128];
-	if (L4D2Votes_GetRequest(requestId, client, accountId, type, target, targetAccountId, argument, sizeof(argument), engineReason))
-		Trace("L4D2Votes_OnRequest_Post", "request_id=%d result=%d vote_id=%d game_reason=%d", requestId, result, voteId, engineReason);
+	CallVoteCoreRequest request;
+	if (CallVoteCore_GetRequest(requestId, request))
+		Trace("CallVoteCore_OnRequest_Post", "request_id=%d result=%d vote_id=%d game_reason=%d", requestId, result, voteId, request.engineReason);
 }
 
-public void L4D2Votes_OnStarted_Post(int voteId, int requestId)
+public void CallVoteCore_OnStarted_Post(int voteId, int requestId)
 {
 	if (g_cvForwardStart.BoolValue)
 	{
-		Trace("L4D2Votes_OnStarted_Post", "vote_id=%d request_id=%d", voteId, requestId);
-		ObserveController("L4D2Votes_OnStarted_Post");
+		Trace("CallVoteCore_OnStarted_Post", "vote_id=%d request_id=%d", voteId, requestId);
+		ObserveController("CallVoteCore_OnStarted_Post");
 	}
 }
 
-public void L4D2Votes_OnBallot_Post(int voteId, int client, int accountId, L4D2VoteChoice choice)
+public void CallVoteCore_OnBallot_Post(int voteId, int client, int accountId, CallVoteCoreChoice choice)
 {
 	if (!g_cvBallot.BoolValue)
 		return;
@@ -499,15 +498,15 @@ public void L4D2Votes_OnBallot_Post(int voteId, int client, int accountId, L4D2V
 		DescribeClient(client, identity, sizeof(identity));
 	else
 		FormatEx(identity, sizeof(identity), "client=%d live_identity_unavailable_or_changed=1", client);
-	Trace("L4D2Votes_OnBallot_Post", "vote_id=%d voter_accountid=%d choice=%d voter={%s}", voteId, accountId, choice, identity);
+	Trace("CallVoteCore_OnBallot_Post", "vote_id=%d voter_accountid=%d choice=%d voter={%s}", voteId, accountId, choice, identity);
 }
 
-public void L4D2Votes_OnEnded_Post(int voteId, L4D2VoteResult result, int yesCount, int noCount, int potentialVotes)
+public void CallVoteCore_OnEnded_Post(int voteId, CallVoteCoreResult result, int yesCount, int noCount, int potentialVotes)
 {
 	if (g_cvForwardEnd.BoolValue)
 	{
-		Trace("L4D2Votes_OnEnded_Post", "vote_id=%d core_result=%d yes=%d no=%d potential=%d", voteId, result, yesCount, noCount, potentialVotes);
-		ObserveController("L4D2Votes_OnEnded_Post");
+		Trace("CallVoteCore_OnEnded_Post", "vote_id=%d core_result=%d yes=%d no=%d potential=%d", voteId, result, yesCount, noCount, potentialVotes);
+		ObserveController("CallVoteCore_OnEnded_Post");
 	}
 }
 
@@ -523,10 +522,8 @@ public void OnMapEnd()
 
 public Action Command_Status(int client, int args)
 {
-	char path[PLATFORM_MAX_PATH];
-	BuildCallVoteDebugLogPath(CVT_LOG_FILE, path, sizeof(path));
-	ReplyToCommand(client, "[CVT] enabled=%d tester_log_mode=%d mask=%d chat=%d file_ready=%d file=%s", g_cvEnabled.BoolValue, g_cvLogMode.IntValue, g_cvDebugMask.IntValue, g_cvChat.BoolValue, g_bLogReady, path);
-	Trace("sm_cvt_status", "tester_log_mode=%d file_ready=%d controller=%d convars=%d", g_cvLogMode.IntValue, g_bLogReady, g_cvController.BoolValue, g_cvConVars.BoolValue);
+	ReplyToCommand(client, "[CVT] enabled=%d tester_log_mode=%d mask=%d chat=%d file_ready=%d file=%s", g_cvEnabled.BoolValue, g_Log.mode.IntValue, g_Log.mask.IntValue, g_cvChat.BoolValue, g_bLogReady, g_Log.debugPath);
+	Trace("sm_cvt_status", "tester_log_mode=%d file_ready=%d controller=%d convars=%d", g_Log.mode.IntValue, g_bLogReady, g_cvController.BoolValue, g_cvConVars.BoolValue);
 	return Plugin_Handled;
 }
 

@@ -255,50 +255,6 @@ void NormalizeBanReason(const char[] input, char[] output, int maxlen)
 		strcopy(output, maxlen, "Admin decision");
 }
 
-void GetBanTypeString(int banType, char[] output, int maxlen)
-{
-	strcopy(output, maxlen, "");
-
-	if (banType & view_as<int>(VOTE_CHANGEDIFFICULTY))
-		StrCat(output, maxlen, "Difficulty ");
-
-	if (banType & view_as<int>(VOTE_RESTARTGAME))
-		StrCat(output, maxlen, "Restart ");
-
-	if (banType & view_as<int>(VOTE_KICK))
-		StrCat(output, maxlen, "Kick ");
-
-	if (banType & view_as<int>(VOTE_CHANGEMISSION))
-		StrCat(output, maxlen, "Mission ");
-
-	if (banType & view_as<int>(VOTE_RETURNTOLOBBY))
-		StrCat(output, maxlen, "Lobby ");
-
-	if (banType & view_as<int>(VOTE_CHANGECHAPTER))
-		StrCat(output, maxlen, "Chapter ");
-
-	if (banType & view_as<int>(VOTE_CHANGEALLTALK))
-		StrCat(output, maxlen, "AllTalk ");
-
-	int len = strlen(output);
-	if (len > 0 && output[len - 1] == ' ')
-		output[len - 1] = '\0';
-
-	if (output[0] == '\0')
-		strcopy(output, maxlen, "None");
-}
-
-void CVB_FormatDurationText(int client, int durationMinutes, char[] buffer, int maxlen)
-{
-	if (durationMinutes == 0)
-	{
-		Format(buffer, maxlen, "%T", "RestrictionStatusPermanent", client);
-		return;
-	}
-
-	Format(buffer, maxlen, "%d minutos", durationMinutes);
-}
-
 bool CVB_TryResolveInputAccountId(int admin, const char[] input, int &accountId, int &targetClient, char[] targetDisplay, int targetDisplayMaxLen)
 {
 	accountId = 0;

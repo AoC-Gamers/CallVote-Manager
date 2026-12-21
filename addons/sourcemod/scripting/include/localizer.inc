@@ -16,7 +16,7 @@
 #endif
 #define _localizer_included
 
-#define LOCALIZER_VERSION "0.94"
+#define LOCALIZER_VERSION "0.96"
 
 #include <sourcemod>
 #include <sdktools>
@@ -58,7 +58,7 @@ enum LC_CACHE
 	LC_CACHE_RAM	  = 2	// L2 - StringMap
 }
 
-//#define LC_PROFILER // uncomment to measure the performance
+//#define LC_PROFILER // uncomment to always measure the performance at startup
 
 char LC_LANGUAGE_KEY[] =			"Language";
 char LC_RESOURCE_ENCODED_DIR[] =	"resource";
@@ -75,14 +75,14 @@ char LC_TRANSLATION_FILE[] = 		"localizer.phrases.txt";
 #define LC_MAX_TRANSLATION_LENGTH	3072
 #define LC_THREAD_EXECUTION_TIME	0.3
 #define LC_THREAD_WAIT_TIME			0.1
-#define LC_MAX_SIGNAL_WAIT_TIME		60.0
+#define LC_MAX_SIGNAL_WAIT_TIME		600.0
 #define LC_MAX_PATH_LANG_ENCODED	LC_MAX_LANG_FILE_LENGTH+sizeof(LC_RESOURCE_ENCODED_DIR)+1
 #define LC_MAX_PATH_LANG_DECODED	LC_MAX_LANG_FILE_LENGTH+sizeof(LC_RESOURCE_DECODED_DIR)+1
 
 Database 		g_hLcDB;
 DBStatement		g_hLcUserStmt;
 Transaction		g_hLcBatchTx;
-StringMap 		g_hMapLcPhrase[LC_MAX_LANG_COUNT], // weird, can't declare dynamic array statically
+StringMap 		g_hMapLcPhrase[LC_MAX_LANG_COUNT],
 				g_hMapLcStamp,
 				g_hMapLcEnglishFile; // for english ghosts (in CSGO)
 ArrayStack 		g_hLcStackEncoded,
@@ -96,7 +96,8 @@ bool			g_bLcDecodeInProgress,
 				g_bLcIndexChanged,
 				g_bLcReady,
 				g_bLcClosing,
-				g_bLcProfiler;
+				g_bLcProfiler,
+				g_bLcSkipRareFiles;
 int				g_iLcServerLanguage,
 				g_iLcPendingDbOps,
 				g_iLcBatchQueries,
@@ -113,36 +114,46 @@ typedef g_typLcNotifier = function void();
 			Stocks
 ================================================================================*/
 
+// Keep map lookups case-insensitive without changing SQL parameters or file paths.
+static void Loc_CacheKey(const char[] source, char[] key, int size)
+{
+	int length = strcopy(key, size, source);
+	for (int i = 0; i < length; i++)
+		key[i] = CharToLower(key[i]);
+}
+
 methodmap Localizer < Handle
 {
 	/**
 	 * Called whenever new instance of Localizer methodmap is created.
 	 * This will make an installation of Localizer.
 	 *
-	 * @param install_mode	Optional method of installation:
+	 * @param install_mode		Optional method of installation:
 	 *
-	 *						LC_INSTALL_MODE_DATABASE (default)
-	 *							 - saves phrases to a database.
-	 *						LC_INSTALL_MODE_FULLCACHE (experimental)
-	 *							 - pre-caches all phrases making the fastest query, but consuming a lot of memory.
-	 *						LC_INSTALL_MODE_TRANSLATIONFILE (experimental, not fully implemented)
-	 *							 - save phrases to translation file.
-	 *							 - phrases are available via %T %t specifiers only.
-	 *							 - do not use own's Localizer Print* methods within this installation mode.
-	 *						LC_INSTALL_MODE_CUSTOM
-	 *							 - no installation is performed, no objects are initialized at startup.
-	 *							 - it is intended to use with Localizer.Uninstall() method only.
+	 *							LC_INSTALL_MODE_DATABASE (default)
+	 *								 - saves phrases to a database.
+	 *							LC_INSTALL_MODE_FULLCACHE (experimental)
+	 *								 - pre-caches all phrases making the fastest query, but consuming a lot of memory.
+	 *							LC_INSTALL_MODE_TRANSLATIONFILE (experimental, not fully implemented)
+	 *								 - save phrases to translation file.
+	 *								 - phrases are available via %T %t specifiers only.
+	 *								 - do not use own's Localizer Print* methods within this installation mode.
+	 *							LC_INSTALL_MODE_CUSTOM
+	 *								 - no installation is performed, no objects are initialized at startup.
+	 *								 - it is intended to use with Localizer.Uninstall() method only.
 	 *
-	 * @return				New instance of this methodmap.
+	 * @param skip_rare_files	Do not read rarely used translation phrases (often dialogues, like "closecaption_*" files.
+	 *							Increases first initialization overall time a lot.
+	 * @return					New instance of this methodmap.
 	 * 
 	 * @note	For LC_INSTALL_MODE_DATABASE and LC_INSTALL_MODE_TRANSLATIONFILE, installation is shared between plugins.
 	 *			To access the translation functionality as soon as possible, register a hook via Localizer.Delegate_InitCompleted() method.
 	 *			To free the resources use Localizer.Close() method.
 	 *			To uninstall Localizer completely, use Localizer.Uninstall() method.
 	 */
-	public Localizer(LC_INSTALL_MODE install_mode = LC_INSTALL_MODE_DATABASE)
+	public Localizer(LC_INSTALL_MODE install_mode = LC_INSTALL_MODE_DATABASE, bool skip_rare_files = true)
 	{
-		Loc_Init(install_mode);
+		Loc_Init(install_mode, skip_rare_files);
 		return view_as<Localizer>(g_hLcProf);
 	}
 	
@@ -473,8 +484,10 @@ methodmap Localizer < Handle
 	public bool PhrasePrecached(char[] phrase, int client = LANG_SERVER, char[] lang_name = "", char[] lang_code = "")
 	{
 		int lang_num = Loc_GetLanguageNum(client, lang_name, lang_code);
-		char translation[LC_MAX_TRANSLATION_LENGTH];		
-		return g_hMapLcPhrase[lang_num].GetString(phrase[1], translation, sizeof(translation));
+		int size = strlen(phrase) + 1;
+		char[] key = new char[size];
+		Loc_CacheKey(phrase[1], key, size);
+		return g_hMapLcPhrase[lang_num].ContainsKey(key);
 	}
 	
 	/**
@@ -550,7 +563,10 @@ methodmap Localizer < Handle
 		bool bOverwrite = true)
 	{
 		int lang_num = Loc_GetLanguageNum(client, lang_name, lang_code);
-		g_hMapLcPhrase[lang_num].SetString(phrase, translation, bOverwrite);
+		int size = strlen(phrase) + 1;
+		char[] key = new char[size];
+		Loc_CacheKey(phrase[phrase[0] == '#' ? 1 : 0], key, size);
+		g_hMapLcPhrase[lang_num].SetString(key, translation, bOverwrite);
 	}
 	
 	/**
@@ -566,11 +582,14 @@ methodmap Localizer < Handle
 	public void PhraseRemove(char[] phrase)
 	{
 		SQL_Loc_RemovePhrase(phrase[1]);
+		int size = strlen(phrase) + 1;
+		char[] key = new char[size];
+		Loc_CacheKey(phrase[1], key, size);
 		for( int i = 0; i < GetLanguageCount(); i++ )
 		{
 			if( g_hMapLcPhrase[i] )
 			{
-				g_hMapLcPhrase[i].Remove(phrase[1]);
+				g_hMapLcPhrase[i].Remove(key);
 			}
 		}
 	}
@@ -734,7 +753,7 @@ stock char[] Loc_TranslateToLang(char[] phrase, int client = LANG_SERVER, char[]
 ================================================================================*/
 
 //{ #region Initialize
-void Loc_Init(LC_INSTALL_MODE install_mode)
+void Loc_Init(LC_INSTALL_MODE install_mode, bool skip_rare_files)
 {
 	/*
 	// TODO
@@ -753,6 +772,7 @@ void Loc_Init(LC_INSTALL_MODE install_mode)
 	#endif
 	
 	g_iLcInstallMode = install_mode;
+	g_bLcSkipRareFiles = skip_rare_files;
 	g_iLcEngine = GetEngineVersion();
 	g_hCvarLcState = FindConVar(LC_CONVAR_NAME); // inter-plugin sync. mechanism
 	Loc_RegisterCommands();
@@ -804,6 +824,7 @@ bool Loc_InitObjects()
 		g_hMapLcPhrase[i] = new StringMap();
 	}
 	delete g_hMapLcStamp;
+	delete g_hMapLcEnglishFile;
 	delete g_hLcStackEncoded;
 	delete g_hLcStackCache;
 	g_hMapLcStamp = new StringMap();
@@ -1052,7 +1073,9 @@ bool Loc_ReadIndexFile()
 			{
 				str[p] = 0;
 				iStamp = StringToInt(str[p+1]);
-				g_hMapLcStamp.SetValue(str[0], iStamp, true);
+				char cacheKey[LC_MAX_LANG_FILE_LENGTH];
+				Loc_CacheKey(str, cacheKey, sizeof(cacheKey));
+				g_hMapLcStamp.SetValue(cacheKey, iStamp, true);
 			}
 		}
 		hr.Close();
@@ -1109,6 +1132,13 @@ void Loc_GetPhraseFiles(char[] search)
 							
 							if( n != -1 ) // some text files aren't #prases
 							{
+								if( g_bLcSkipRareFiles )
+								{
+									if( strncmp(sFile, "closecaption_", 13) == 0 )
+									{
+										continue;
+									}
+								}
 								if( strcmp(sFile[n+1], "latam.txt") != 0 &&
 									strcmp(sFile[n+1], "pirate.txt") != 0 )
 								{
@@ -1141,7 +1171,9 @@ void Loc_GetPhraseFiles(char[] search)
 			{
 				// push the first file of the set to a separate stack to process [english] fallback phrases.
 				hUniqPrefix.GetString(prefix, sFile, sizeof(sFile));
-				g_hMapLcEnglishFile.SetValue(sFile, 0);
+				char cacheKey[LC_MAX_LANG_FILE_LENGTH];
+				Loc_CacheKey(sFile, cacheKey, sizeof(cacheKey));
+				g_hMapLcEnglishFile.SetValue(cacheKey, 0);
 			}
 		}
 		delete hSnap;
@@ -1344,9 +1376,10 @@ void Loc_PrintProfiler(int iCount, int total_file_size, int max_size, float time
 bool Loc_CacheFile(char[] sFile, int &iFileSize)
 {
 	bool shouldParse;
-	int iOldSize, value;
-	char sourceFile[LC_MAX_PATH_LANG_DECODED];
-	bool use_fallback = g_hMapLcEnglishFile.GetValue(sFile, value);
+	int iOldSize;
+	char sourceFile[LC_MAX_PATH_LANG_DECODED], cacheKey[LC_MAX_LANG_FILE_LENGTH];
+	Loc_CacheKey(sFile, cacheKey, sizeof(cacheKey));
+	bool use_fallback = g_hMapLcEnglishFile.ContainsKey(cacheKey);
 	FormatEx(sourceFile, sizeof(sourceFile), "%s/%s", LC_RESOURCE_DECODED_DIR, sFile);
 	iFileSize = FileSize(sourceFile);
 	
@@ -1358,6 +1391,7 @@ bool Loc_CacheFile(char[] sFile, int &iFileSize)
 			if( iOldSize != iFileSize )
 			{
 				shouldParse = true;
+				g_bLcProfiler = true;
 			}
 		}
 		case LC_INSTALL_MODE_FULLCACHE:
@@ -1486,7 +1520,10 @@ void Loc_AddPhrase(int lang_num, char[] phrase, char[] translation, bool bOverwr
 	}
 	else if( g_iLcInstallMode & LC_INSTALL_MODE_FULLCACHE )
 	{
-		g_hMapLcPhrase[lang_num].SetString(phrase, translation, bOverwrite);
+		int size = strlen(phrase) + 1;
+		char[] key = new char[size];
+		Loc_CacheKey(phrase, key, size);
+		g_hMapLcPhrase[lang_num].SetString(key, translation, bOverwrite);
 	}
 	else if( g_iLcInstallMode & LC_INSTALL_MODE_TRANSLATIONFILE )
 	{
@@ -1502,12 +1539,14 @@ bool Loc_DecodeFile(char[] sFile, int &iFileSize)
 	FormatEx(targetFile, sizeof(targetFile), "%s/%s", LC_RESOURCE_DECODED_DIR, sFile);
 	int iOldSize;
 	iFileSize = FileSize(sourceFile, true);
-	g_hMapLcStamp.GetValue(sFile, iOldSize); // Valve update happened ?
+	char cacheKey[LC_MAX_LANG_FILE_LENGTH];
+	Loc_CacheKey(sFile, cacheKey, sizeof(cacheKey));
+	g_hMapLcStamp.GetValue(cacheKey, iOldSize); // Valve update happened ?
 	
 	if( iFileSize != iOldSize || !FileExists(targetFile) )
 	{
 		Loc_ConvertFile_UTF16LE_UTF8(sourceFile, targetFile);
-		g_hMapLcStamp.SetValue(sFile, iFileSize, true);
+		g_hMapLcStamp.SetValue(cacheKey, iFileSize, true);
 		g_bLcIndexChanged = true;
 		return true;
 	}
@@ -1761,8 +1800,12 @@ stock bool Loc_GetPhrase(int lang_num, char[] phrase, char[] translation, int ma
 	static char tr_def[LC_MAX_TRANSLATION_LENGTH];
 	
 	bool useL2 = use_cache || ( g_iLcInstallMode & LC_INSTALL_MODE_FULLCACHE );
+	int size = useL2 ? strlen(phrase) + 1 : 1;
+	char[] key = new char[size];
+	if (useL2)
+		Loc_CacheKey(phrase, key, size);
 	
-	if( useL2 && g_hMapLcPhrase[lang_num].GetString(phrase, translation, maxlength) )
+	if( useL2 && g_hMapLcPhrase[lang_num].GetString(key, translation, maxlength) )
 	{
 		return true;
 	}
@@ -1773,7 +1816,7 @@ stock bool Loc_GetPhrase(int lang_num, char[] phrase, char[] translation, int ma
 			{
 				if( use_cache )
 				{
-					g_hMapLcPhrase[lang_num].SetString(phrase, translation);
+					g_hMapLcPhrase[lang_num].SetString(key, translation);
 					
 					if( lang_num == LANG_SERVER )
 					{
@@ -1783,18 +1826,14 @@ stock bool Loc_GetPhrase(int lang_num, char[] phrase, char[] translation, int ma
 						Loc_GetPhrase(LANG_SERVER, phrase, tr_def, LC_MAX_TRANSLATION_LENGTH);
 					}
 					
-					for( int i = 0; i < GetLanguageCount(); i++ ) // pre-cache all languages of this phrase in advance
-	    			{
-	    				if( i != lang_num )
-	    				{
-		    				if( SQL_Loc_Query(i, phrase, tr, sizeof(tr)) )
-	    					{
-	    						g_hMapLcPhrase[i].SetString(phrase, tr);
-	    					}
-	    					else {
-	    						g_hMapLcPhrase[i].SetString(phrase, tr_def);
-	    					}
-	    				}
+					for (int i = 0; i < GetLanguageCount(); i++)
+					{
+						if (i == lang_num)
+							continue;
+						if (SQL_Loc_Query(i, phrase, tr, sizeof(tr)))
+							g_hMapLcPhrase[i].SetString(key, tr);
+						else
+							g_hMapLcPhrase[i].SetString(key, tr_def);
 					}
 				}
 				return true;
@@ -1812,7 +1851,7 @@ stock bool Loc_GetPhrase(int lang_num, char[] phrase, char[] translation, int ma
 			{
 				if( lang_num != LANG_SERVER )
 				{
-					if( g_hMapLcPhrase[LANG_SERVER].GetString(phrase, translation, maxlength) )
+					if( g_hMapLcPhrase[LANG_SERVER].GetString(key, translation, maxlength) )
 					{
 						return true;
 					}

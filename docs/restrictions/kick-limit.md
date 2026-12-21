@@ -4,15 +4,19 @@ Extension del core orientada a limitar abuso en votekick. La cuota cuenta
 votaciones de expulsión que fueron aprobadas; los intentos fallidos o
 bloqueados no consumen cuota. La ventana es móvil de 24 horas.
 
+Los cambios de configuración y de bibliotecas se agrupan en el siguiente frame.
+Cada AccountID guarda la cuota SQL, la caducidad y los INSERT pendientes juntos.
+El recuento previo a una votación se guarda aparte con el ID de la solicitud.
+
 ## Rol e integración con el core
 
-`callvote_kicklimit` consume la API pública de `l4d2_votes` y aplica la
+`callvote_kicklimit` consume la API pública de `callvote_core` y aplica la
 política de cuota:
 
-- `L4D2Votes_OnRequest_Pre` comprueba la cuota antes de iniciar un votekick.
-- `L4D2Votes_OnRequest_Post` libera el snapshot cuando el motor no inicia
+- `CallVoteCore_OnRequest_Pre` comprueba la cuota antes de iniciar un votekick.
+- `CallVoteCore_OnRequest_Post` libera el snapshot cuando el motor no inicia
   el voto.
-- `L4D2Votes_OnEnded_Post` consume una unidad únicamente con `L4D2Vote_Passed`.
+- `CallVoteCore_OnEnded_Post` consume una unidad únicamente con `CallVoteCore_Passed`.
   Resultados fallidos y bloqueados no cuentan.
 
 El core entrega el índice de cliente y el `AccountID` capturados para la
@@ -22,7 +26,7 @@ del jugador. La regla comun se describe en el
 
 ```mermaid
 flowchart TD
-    A[L4D2Votes_OnRequest_Pre] --> B{Es votekick?}
+    A[CallVoteCore_OnRequest_Pre] --> B{Es votekick?}
     B -- No --> C[Ignorar]
     B -- Si --> D[Resolver caller AccountID capturado]
     D --> E{SQL activado?}
@@ -34,8 +38,8 @@ flowchart TD
     H -- Si --> J
     J -- Si --> K[Rechazar antes de iniciar]
     J -- No --> L[Permitir voto]
-    L --> M[L4D2Votes_OnEnded_Post]
-    M --> N{L4D2Vote_Passed?}
+    L --> M[CallVoteCore_OnEnded_Post]
+    M --> N{CallVoteCore_Passed?}
     N -- No --> O[Limpiar snapshot sin consumir cuota]
     N -- Si --> P[Consumir cuota inmediatamente]
     P --> Q{SQL activado?}
@@ -53,8 +57,8 @@ Las convars del plugin son:
 | `sm_cvkl_kicklimit` | `1` | Máximo de votekicks aprobados por caller dentro de 24 horas; admite `0` o más. |
 | `sm_cvkl_sql` | `0` | Usa almacenamiento SQL cuando vale `1`; en `0` usa memoria local. |
 | `sm_cvkl_sql_config` | `callvote` | Nombre de la conexión en `databases.cfg`. |
-| `sm_cvkl_debug_mask` | `0` | Máscara de depuración de `0` a `255`: Core=1, SQL=2, Cache=4, Commands=8, Identity=16, Forwards=32, Session=64, Localization=128; `255` activa todos. |
-| `sm_cv_log_mode` | `0` | Modo de log compartido por la suite: `0` apagado, `1` normal, `2` debug. |
+| `sm_cvkl_debug_mask` | `0` | KickLimit emite mensajes de Core (1) y SQL (2). Usa `3` para ambos. El valor `255` sigue activando todas las categorías. |
+| `sm_cv_log_mode` | `0` | Modo compartido. `0` apaga el registro, `1` escribe en `logs/callvote.log` y `2` en `logs/callvote_kicklimit.log` según la máscara. |
 
 Comandos:
 
@@ -67,7 +71,7 @@ Comandos:
 
 ## Política de cuota y memoria local
 
-En modo memoria, cada `L4D2Vote_Passed` agrega un timestamp al historial
+En modo memoria, cada `CallVoteCore_Passed` agrega un timestamp al historial
 del `AccountID`. La consulta cuenta únicamente entradas dentro de los últimos
 24 horas exactos. Los registros viven por `AccountID`, así que sobreviven a la
 desconexión y a los cambios de mapa durante la vida del plugin; se purgan por
@@ -82,7 +86,8 @@ permite iniciar votekicks.
 
 Al activar `sm_cvkl_sql`, la base configurada es la autoridad para contar los
 votekicks aprobados en la ventana de 24 horas. Cada consulta SQL aplica ese
-filtro temporal. Una cache acotada de 60 segundos evita repetir consultas
+filtro temporal con el reloj del servidor de juego que consulta la base.
+Sincroniza los relojes de las instancias que comparten la cuota. Una caché acotada de 60 segundos evita repetir consultas
 recientes por `AccountID`; vence antes si el registro más antiguo alcanza las
 24 horas. Al vencer, la cuota vuelve a requerir datos de SQL.
 
@@ -103,9 +108,9 @@ un reinicio del plugin puede perderla si SQL no guardó la fila. Si la escritura
 quedó persistida pese a una respuesta de error, el conteo puede ser conservador
 y sumar ese evento dos veces durante esa ventana.
 
-SQLite crea su tabla e índice desde el plugin. MySQL requiere la tabla
-provisionada por los scripts SQL del proyecto. El motor se elige desde
-`databases.cfg`; `sm_cvkl_sql_config` selecciona la conexión. En MySQL el
+SQLite crea su tabla e índice desde el plugin. Para MySQL y PostgreSQL
+prepara la tabla con los [scripts de instalación](../database/README.md).
+`sm_cvkl_sql_config` selecciona la conexión de `databases.cfg`. En ambos motores remotos el
 plugin convierte localmente los `AccountID` capturados a `SteamID64` para
 guardar las columnas analíticas. No consulta slots de jugador para reconstruir
 la identidad después del voto.
@@ -123,7 +128,7 @@ este plugin no implementa.
 ## Modelo de identidad y persistencia
 
 El plugin usa `AccountID` para la cuota, la memoria y las columnas de SQL.
-MySQL conserva además `caller_steamid64` y `target_steamid64` para lectura
+MySQL y PostgreSQL conservan además `caller_steamid64` y `target_steamid64` para lectura
 analítica externa; SQLite conserva los AccountID y timestamps. La conversión
 a `SteamID64` se realiza localmente desde los AccountID capturados, sin
 consultar a jugadores que pudieron desconectarse.

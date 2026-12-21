@@ -5,164 +5,170 @@
 
 #define TABLE_BANS "callvote_bans"
 
-void InitDatabase()
+bool CVB_IsRemoteDatabase(SourceDB source)
 {
-	ConnectMySQL();
-	ConnectSQLite();
+	return source == SourceDB_MySQL || source == SourceDB_PostgreSQL;
 }
 
 SourceDB CVB_GetActiveDatabase()
 {
-	if (g_hMySQLDB != null)
-		return SourceDB_MySQL;
-
-	if (g_hSQLiteDB != null)
-		return SourceDB_SQLite;
-
-	return SourceDB_Unknown;
+	return g_bDBConnecting ? SourceDB_Unknown : g_BansSource;
 }
 
-void ConnectMySQL()
+void InitDatabase()
 {
-	if (g_hMySQLDB != null)
+	if (g_bDBConnecting || (g_BansDB != null && !g_UsingFallback))
+		return;
+
+	char config[64];
+	g_cvarSQLConfig.GetString(config, sizeof(config));
+	TrimString(config);
+	if (!config[0] || !SQL_CheckConfig(config))
 	{
-		CVBLog.SQL("MySQL backend already connected; skipping reconnect");
+		ConnectLocalSQLite();
 		return;
 	}
 
-	if (g_bMySQLConnecting)
+	// A previous connection failure may have left the local fallback active.
+	// Do not mix its cached restrictions with the configured database.
+	if (g_UsingFallback)
 	{
-		CVBLog.SQL("MySQL backend connection already in progress; skipping duplicate connect");
-		return;
+		CloseDatabase();
+		InvalidateRestrictionSnapshots();
 	}
-
-	char sqlConfig[64];
-	g_cvarSQLConfig.GetString(sqlConfig, sizeof(sqlConfig));
-
-	if (sqlConfig[0] == '\0')
-	{
-		CVBLog.SQL("MySQL configuration name is empty, using SQLite only");
-		return;
-	}
-
-	if (SQL_CheckConfig(sqlConfig))
-	{
-		g_bMySQLConnecting = true;
-		CVBLog.SQL("Connecting MySQL backend using config '%s'", sqlConfig);
-		SQL_TConnect(MySQL_ConnectCallback, sqlConfig);
-	}
-	else
-	{
-		CVBLog.SQL("MySQL configuration '%s' not found, using SQLite only", sqlConfig);
-	}
+	g_bDBConnecting = true;
+	Database.Connect(OnBansConnected, config);
 }
 
-public void MySQL_ConnectCallback(Handle owner, Handle hndl, const char[] error, any data)
+void ConnectLocalSQLite()
 {
-	g_bMySQLConnecting = false;
+	if (g_BansDB != null)
+		return;
 
-	if (hndl == null)
+	char error[256];
+	g_BansDB = SQLite_UseDatabase("callvote_bans", error, sizeof(error));
+	if (g_BansDB == null)
 	{
-		LogError("Error connecting to MySQL: %s", error);
+		LogError("[CallVote Bans] Local SQLite connection failed: %s", error);
 		return;
 	}
-
-	g_hMySQLDB = view_as<Database>(hndl);
-	CVBLog.SQL("MySQL connection established");
+	g_UsingFallback = true;
+	ActivateSQLite();
 }
 
-void ConnectSQLite()
+void ActivateSQLite()
 {
-	if (g_hSQLiteDB != null)
+	if (!EnsureSQLiteSchema())
 	{
-		CVBLog.SQL("SQLite backend already connected; skipping reconnect");
+		CloseDatabase();
+		return;
+	}
+	g_BansSource = SourceDB_SQLite;
+	ResolvePendingSQLiteJoins();
+}
+
+public void OnBansConnected(Database db, const char[] error, any data)
+{
+	g_bDBConnecting = false;
+	if (db == null)
+	{
+		LogError("[CallVote Bans] Configured connection failed, using local SQLite: %s", error);
+		ConnectLocalSQLite();
 		return;
 	}
 
-	char sPath[PLATFORM_MAX_PATH];
-	BuildPath(Path_SM, sPath, sizeof(sPath), "data/callvote_bans.db");
-
-	char sError[256];
-	g_hSQLiteDB = SQLite_UseDatabase("callvote_bans", sError, sizeof(sError));
-
-	if (g_hSQLiteDB == null)
+	g_BansDB = db;
+	SourceDB source = CallVoteDatabaseDriver(db);
+	if (source == SourceDB_SQLite)
 	{
-		LogError("Error connecting to SQLite: %s", sError);
+		ActivateSQLite();
+		return;
+	}
+	if (!CVB_IsRemoteDatabase(source))
+	{
+		CloseDatabase();
 		return;
 	}
 
-	CVBLog.SQL("SQLite connection established: %s", sPath);
-	EnsureSQLiteSchema();
+	// An incompatible remote schema must not silently switch enforcement to a local file.
+	g_bDBConnecting = true;
+	db.Query(OnBansSchemaChecked,
+		"SELECT id, account_id, steamid64, ban_type, created_timestamp, duration_minutes, expires_timestamp, "
+		... "active_until_timestamp, admin_account_id, admin_steamid64, reason, is_active FROM callvote_bans LIMIT 0",
+		source);
+}
+
+public void OnBansSchemaChecked(Database db, DBResultSet results, const char[] error, any source)
+{
+	g_bDBConnecting = false;
+	if (results == null)
+	{
+		LogError("[CallVote Bans] Cannot use callvote_bans: %s", error);
+		CloseDatabase();
+		return;
+	}
+	g_BansSource = view_as<SourceDB>(source);
+	QueueRestrictionRefresh();
 }
 
 void CloseDatabase()
 {
-	g_bMySQLConnecting = false;
-
-	if (g_hMySQLDB != null)
-	{
-		delete g_hMySQLDB;
-		g_hMySQLDB = null;
-	}
-
-	if (g_hSQLiteDB != null)
-	{
-		delete g_hSQLiteDB;
-		g_hSQLiteDB = null;
-	}
-
-	CVBLog.SQL("Database connections closed");
+	g_bDBConnecting = false;
+	g_UsingFallback = false;
+	g_BansSource = SourceDB_Unknown;
+	delete g_BansDB;
 }
 
-void EnsureSQLiteSchema()
+bool EnsureSQLiteSchema()
 {
-	if (g_hSQLiteDB == null)
-		return;
+	if (g_BansDB == null)
+		return false;
 
 	char query[MAX_QUERY_LENGTH];
 	int len = 0;
 
-	len += Format(query[len], sizeof(query) - len, "CREATE TABLE IF NOT EXISTS `%s` (", TABLE_BANS);
-	len += Format(query[len], sizeof(query) - len, "`id` INTEGER PRIMARY KEY AUTOINCREMENT, ");
-	len += Format(query[len], sizeof(query) - len, "`account_id` INTEGER NOT NULL, ");
-	len += Format(query[len], sizeof(query) - len, "`ban_type` INTEGER NOT NULL, ");
-	len += Format(query[len], sizeof(query) - len, "`created_timestamp` INTEGER NOT NULL, ");
-	len += Format(query[len], sizeof(query) - len, "`duration_minutes` INTEGER NOT NULL DEFAULT 0, ");
-	len += Format(query[len], sizeof(query) - len, "`expires_timestamp` INTEGER NOT NULL DEFAULT 0, ");
-	len += Format(query[len], sizeof(query) - len, "`admin_account_id` INTEGER DEFAULT NULL, ");
-	len += Format(query[len], sizeof(query) - len, "`reason` TEXT DEFAULT NULL, ");
-	len += Format(query[len], sizeof(query) - len, "`is_active` INTEGER NOT NULL DEFAULT 1");
+	len += Format(query[len], sizeof(query) - len, "CREATE TABLE IF NOT EXISTS %s (", TABLE_BANS);
+	len += Format(query[len], sizeof(query) - len, "id INTEGER PRIMARY KEY AUTOINCREMENT, ");
+	len += Format(query[len], sizeof(query) - len, "account_id INTEGER NOT NULL, ");
+	len += Format(query[len], sizeof(query) - len, "ban_type INTEGER NOT NULL, ");
+	len += Format(query[len], sizeof(query) - len, "created_timestamp INTEGER NOT NULL, ");
+	len += Format(query[len], sizeof(query) - len, "duration_minutes INTEGER NOT NULL DEFAULT 0, ");
+	len += Format(query[len], sizeof(query) - len, "expires_timestamp INTEGER NOT NULL DEFAULT 0, ");
+	len += Format(query[len], sizeof(query) - len, "admin_account_id INTEGER DEFAULT NULL, ");
+	len += Format(query[len], sizeof(query) - len, "reason TEXT DEFAULT NULL, ");
+	len += Format(query[len], sizeof(query) - len, "is_active INTEGER NOT NULL DEFAULT 1");
 	len += Format(query[len], sizeof(query) - len, ")");
 
-	if (!SQL_FastQuery(g_hSQLiteDB, query))
+	if (!SQL_FastQuery(g_BansDB, query))
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Failed to create SQLite table `%s`: %s", TABLE_BANS, error);
-		return;
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		LogError("[CallVote Bans] Failed to create SQLite table %s: %s", TABLE_BANS, error);
+		return false;
 	}
 
-	Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS `idx_sqlite_account_active` ON `%s`(`account_id`, `is_active`, `expires_timestamp`)", TABLE_BANS);
-	if (!SQL_FastQuery(g_hSQLiteDB, query))
+	Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS idx_sqlite_account_active ON %s(account_id, is_active, expires_timestamp)", TABLE_BANS);
+	if (!SQL_FastQuery(g_BansDB, query))
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Failed to create SQLite index idx_sqlite_account_active: %s", error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Failed to create SQLite index idx_sqlite_account_active: %s", error);
 	}
 
-	Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS `idx_sqlite_expires` ON `%s`(`expires_timestamp`, `is_active`)", TABLE_BANS);
-	if (!SQL_FastQuery(g_hSQLiteDB, query))
+	Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS idx_sqlite_expires ON %s(expires_timestamp, is_active)", TABLE_BANS);
+	if (!SQL_FastQuery(g_BansDB, query))
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Failed to create SQLite index idx_sqlite_expires: %s", error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Failed to create SQLite index idx_sqlite_expires: %s", error);
 	}
 
-	Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS `idx_sqlite_admin` ON `%s`(`admin_account_id`)", TABLE_BANS);
-	if (!SQL_FastQuery(g_hSQLiteDB, query))
+	Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS idx_sqlite_admin ON %s(admin_account_id)", TABLE_BANS);
+	if (!SQL_FastQuery(g_BansDB, query))
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Failed to create SQLite index idx_sqlite_admin: %s", error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Failed to create SQLite index idx_sqlite_admin: %s", error);
 	}
+	return true;
 }

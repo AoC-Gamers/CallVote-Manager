@@ -298,7 +298,7 @@ void Continue_CheckIdentity_Async(AsyncContext context)
 	int targetAccountId = context.TargetAccountId;
 
 	CReplyToCommand(admin, "%t %t", "Tag", "RestrictionStatusVerifying", context.TargetSteamId);
-	CVBLog.Commands("Admin %N checking player identity %s (AccountID: %d)", admin, context.TargetSteamId, targetAccountId);
+	g_Log.Debug(CVLogMask_Commands, "Commands", "Admin %N checking player identity %s (AccountID: %d)", admin, context.TargetSteamId, targetAccountId);
 
 	CVB_QueueFullRestrictionLookup(admin, targetAccountId, FindClientByAccountID(targetAccountId), context.TargetSteamId, context.CommandReplySource);
 }

@@ -5,12 +5,12 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VOTE_GAMEDATA "l4d2_votes_probe.games"
+#define VOTE_GAMEDATA "callvote_core_probe.games"
 #include "callvote_core/detours.sp"
 
 public Plugin myinfo =
 {
-	name = "L4D2 Votes Engine Probe",
+	name = "Call Vote Core Engine Probe",
 	author = "lechuga",
 	description = "Trace L4D2 vote controller calls and their observable signals",
 	version = "0.1.0"
@@ -34,7 +34,7 @@ public void OnPluginStart()
 {
 	if (GetEngineVersion() != Engine_Left4Dead2 || !IsDedicatedServer())
 	{
-		SetFailState("[L4D2 Votes Probe] A dedicated Left 4 Dead 2 server is required");
+		SetFailState("[Call Vote Core Probe] A dedicated Left 4 Dead 2 server is required");
 		return;
 	}
 
@@ -48,19 +48,19 @@ public void OnPluginStart()
 	char error[256];
 	if (GetUserMessageType() != UM_BitBuf)
 	{
-		SetFailState("[L4D2 Votes Probe] Expected BitBuf messages");
+		SetFailState("[Call Vote Core Probe] Expected BitBuf messages");
 		return;
 	}
 	if (!ResolveVoteSignatures(error, sizeof(error)) || !EnableVoteDetours(error, sizeof(error)))
 	{
-		SetFailState("[L4D2 Votes Probe] %s", error);
+		SetFailState("[Call Vote Core Probe] %s", error);
 		return;
 	}
 
 	for (int i = 0; i < sizeof(g_EventNames); i++)
 	{
 		if (!HookEventEx(g_EventNames[i], TraceEvent, EventHookMode_Post))
-			PrintToServer("[L4D2 Votes Probe] event unavailable: %s", g_EventNames[i]);
+			PrintToServer("[Call Vote Core Probe] event unavailable: %s", g_EventNames[i]);
 	}
 	for (int i = 0; i < sizeof(g_MessageNames); i++)
 	{
@@ -68,9 +68,9 @@ public void OnPluginStart()
 		if (id != INVALID_MESSAGE_ID)
 			HookUserMessage(id, TraceMessage);
 		else
-			PrintToServer("[L4D2 Votes Probe] usermessage unavailable: %s", g_MessageNames[i]);
+			PrintToServer("[Call Vote Core Probe] usermessage unavailable: %s", g_MessageNames[i]);
 	}
-	PrintToServer("[L4D2 Votes Probe] hooks=6");
+	PrintToServer("[Call Vote Core Probe] hooks=6");
 }
 
 public void OnPluginEnd()
@@ -153,7 +153,7 @@ static MRESReturn ResetPost(int controller)
 
 static void TraceEvent(Event event, const char[] name, bool dontBroadcast)
 {
-	PrintToServer("[L4D2 Votes Probe] seq=%d tick=%d source=event signal=%s team=%d voter=%d yes=%d no=%d eligible=%d",
+	PrintToServer("[Call Vote Core Probe] seq=%d tick=%d source=event signal=%s team=%d voter=%d yes=%d no=%d eligible=%d",
 		++g_Sequence, GetGameTickCount(), name, event.GetInt("team", -1), event.GetInt("entityid", 0),
 		event.GetInt("yesVotes", -1), event.GetInt("noVotes", -1), event.GetInt("potentialVotes", -1));
 }
@@ -164,7 +164,7 @@ static Action TraceMessage(UserMsg id, BfRead message, const int[] recipients, i
 	if (GetUserMessageName(id, name, sizeof(name)))
 	{
 		int firstByte = message.BytesLeft > 0 ? message.ReadByte() : -1;
-		PrintToServer("[L4D2 Votes Probe] seq=%d tick=%d source=usermessage signal=%s first_byte=%d recipients=%d",
+		PrintToServer("[Call Vote Core Probe] seq=%d tick=%d source=usermessage signal=%s first_byte=%d recipients=%d",
 			++g_Sequence, GetGameTickCount(), name, firstByte, count);
 	}
 	return Plugin_Continue;
@@ -172,7 +172,7 @@ static Action TraceMessage(UserMsg id, BfRead message, const int[] recipients, i
 
 static void TraceSignal(const char[] kind, const char[] name)
 {
-	PrintToServer("[L4D2 Votes Probe] seq=%d tick=%d source=%s signal=%s",
+	PrintToServer("[Call Vote Core Probe] seq=%d tick=%d source=%s signal=%s",
 		++g_Sequence, GetGameTickCount(), kind, name);
 }
 
@@ -189,7 +189,7 @@ static void TraceController(const char[] phase, int controller, int client = 0, 
 		no = ReadControllerProp(controller, "m_votesNo");
 		eligible = ReadControllerProp(controller, "m_potentialVotes");
 	}
-	PrintToServer("[L4D2 Votes Probe] seq=%d tick=%d source=controller phase=%s ref=%d client=%d code=%d issue=%d team=%d yes=%d no=%d eligible=%d",
+	PrintToServer("[Call Vote Core Probe] seq=%d tick=%d source=controller phase=%s ref=%d client=%d code=%d issue=%d team=%d yes=%d no=%d eligible=%d",
 		++g_Sequence, GetGameTickCount(), phase, ref, client, code, issue, team, yes, no, eligible);
 }
 

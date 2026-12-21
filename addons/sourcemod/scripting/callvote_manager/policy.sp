@@ -1,14 +1,14 @@
-VoteRestrictionType ValidateCallerState(int client, int &cooldownSeconds)
+VoteRestrictionType ValidateCallerState(int client, int accountId, int &cooldownSeconds)
 {
 	cooldownSeconds = 0;
 
-	if (!CVM_IsLiveClient(client) || IsFakeClient(client))
+	if (accountId <= 0 || !IsValidClient(client) || GetSteamAccountID(client) != accountId)
 		return VoteRestriction_InvalidCaller;
 
 	if (L4D_GetClientTeam(client) == L4DTeam_Spectator)
 		return VoteRestriction_ClientState;
 
-	if (g_Runtime.hasBuiltinVotes && g_cvarBuiltinVote.BoolValue)
+	if (g_bHasBuiltinVotes && g_cvarBuiltinVote.BoolValue)
 	{
 		cooldownSeconds = CheckBuiltinVoteDelay();
 		if (IsBuiltinVoteInProgress() || cooldownSeconds > 0)
@@ -129,15 +129,13 @@ VoteRestrictionType ValidateVote(int client, TypeVotes voteType, int target = 0,
 
 		case Kick:
 		{
-			if (!CVM_IsLiveClient(target))
-				return VoteRestriction_Target;
-
-			if (g_cvarSTVImmunity.BoolValue && IsClientConnected(target) && IsClientSourceTV(target))
+			// OnRequest_Pre already matched the live target against the captured account.
+			if (g_cvarSTVImmunity.BoolValue && IsClientSourceTV(target))
 			{
 				return VoteRestriction_Immunity;
 			}
 
-			if (g_cvarBotImmunity.BoolValue && IsClientConnected(target) && IsFakeClient(target))
+			if (g_cvarBotImmunity.BoolValue && IsFakeClient(target))
 			{
 				return VoteRestriction_Immunity;
 			}
@@ -167,7 +165,7 @@ VoteRestrictionType ValidateVote(int client, TypeVotes voteType, int target = 0,
 
 void SendRestrictionFeedback(int client, VoteRestrictionType restrictionType, TypeVotes voteType, int target = 0, int cooldownSeconds = 0)
 {
-	if (!CVM_IsLiveClient(client) || IsFakeClient(client))
+	if (!IsValidClient(client))
 		return;
 
 	switch (restrictionType)

@@ -38,11 +38,6 @@ enum struct PlayerRestrictionInfo
 		strcopy(this.Reason, sizeof(this.Reason), reason);
 	}
 
-	bool IsValid()
-	{
-		return this.AccountId > 0;
-	}
-
 	bool IsBanned()
 	{
 		return this.RestrictionMask > 0 && !this.IsExpired();
@@ -59,73 +54,6 @@ enum struct PlayerRestrictionInfo
 	bool IsPermanent()
 	{
 		return this.ExpiresTimestamp == 0 && this.RestrictionMask > 0;
-	}
-
-	int GetTimeRemaining()
-	{
-		if (this.IsPermanent())
-			return -1;
-		if (this.IsExpired())
-			return 0;
-		return this.ExpiresTimestamp - GetTime();
-	}
-
-	void GetFormattedExpiration(char[] buffer, int maxlen)
-	{
-		if (this.IsPermanent())
-			strcopy(buffer, maxlen, "Permanent");
-		else if (this.IsExpired())
-			strcopy(buffer, maxlen, "Expired");
-		else
-			FormatTime(buffer, maxlen, "%Y-%m-%d %H:%M:%S", this.ExpiresTimestamp);
-	}
-
-	void GetFormattedDuration(char[] buffer, int maxlen)
-	{
-		if (this.IsPermanent())
-			strcopy(buffer, maxlen, "Permanent");
-		else
-			Format(buffer, maxlen, "%d minutes", this.DurationMinutes);
-	}
-
-	void GetBanTypeString(char[] buffer, int maxlen)
-	{
-		GetBanTypeString(this.RestrictionMask, buffer, maxlen);
-	}
-
-	void ApplyRestriction(int restrictionMask, int durationMinutes, const char[] reason, int adminAccountId)
-	{
-		this.RestrictionMask = restrictionMask;
-		this.DurationMinutes = durationMinutes;
-		this.SetReason(reason);
-		this.AdminAccountId = adminAccountId;
-		this.CreatedTimestamp = GetTime();
-		this.ExpiresTimestamp = (durationMinutes > 0) ? (GetTime() + (durationMinutes * 60)) : 0;
-	}
-
-	void Clear()
-	{
-		this.Reset(this.AccountId);
-	}
-
-	void ToString(char[] buffer, int maxlen)
-	{
-		char banTypes[64];
-		char expiration[32];
-		this.GetBanTypeString(banTypes, sizeof(banTypes));
-		this.GetFormattedExpiration(expiration, sizeof(expiration));
-
-		Format(
-			buffer,
-			maxlen,
-			"PlayerRestrictionInfo[AccountID=%d, RestrictionMask=%d(%s), Duration=%d, Expires=%s, Reason=%s]",
-			this.AccountId,
-			this.RestrictionMask,
-			banTypes,
-			this.DurationMinutes,
-			expiration,
-			this.Reason
-		);
 	}
 }
 

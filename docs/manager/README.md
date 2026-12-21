@@ -1,18 +1,18 @@
 # CallVote Manager
 
-Satélite opcional de política y mensajes sobre `l4d2_votes`.
-Manager 2.2.1 no mantiene historial, no escribe SQL y no produce el lifecycle.
+Satélite opcional de política y mensajes sobre `callvote_core`.
+Manager 2.2.2 no mantiene historial, no escribe SQL y no produce el lifecycle.
 El contrato compartido pertenece a [`callvote_core.inc`](../../addons/sourcemod/scripting/include/callvote_core.inc).
 
 ## Flujo
 
 | Callback del core | Responsabilidad de Manager |
 |---|---|
-| `L4D2Votes_OnRequest_Pre` | Evaluar reglas, guardar el motivo local y vetar con `Plugin_Handled` si corresponde. |
-| `L4D2Votes_OnRequest_Post` | Dar feedback para un veto propio asociado al ID de solicitud. |
-| `L4D2Votes_OnStarted_Post` | Registrar el inicio confirmado, preparar el progreso y anunciar la votación. |
-| `L4D2Votes_OnBallot_Post` | Presentar respuestas observadas del motor dentro de la sesión confirmada. |
-| `L4D2Votes_OnEnded_Post` | Liberar el contexto del voto confirmado. |
+| `CallVoteCore_OnRequest_Pre` | Evaluar reglas, guardar el motivo local y vetar con `Plugin_Handled` si corresponde. |
+| `CallVoteCore_OnRequest_Post` | Dar feedback para un veto propio asociado al ID de solicitud. |
+| `CallVoteCore_OnStarted_Post` | Registrar el inicio confirmado, preparar el progreso y anunciar la votación. |
+| `CallVoteCore_OnBallot_Post` | Presentar respuestas observadas del motor dentro de la sesión confirmada. |
+| `CallVoteCore_OnEnded_Post` | Liberar el contexto del voto confirmado. |
 
 Manager usa el inicio confirmado para anunciar el voto y activar su cooldown.
 El Core termina la evaluación con el primer veto. Manager muestra su motivo
@@ -52,7 +52,7 @@ handles al iniciar y consulta sus valores sin comprobar de nuevo su existencia.
 
 ## Configuración
 
-Configuración generada: `cfg/sourcemod/callvote/callvote_manager.cfg`.
+El plugin ejecuta `cfg/sourcemod/callvote_manager.cfg` solo si existe. No lo crea automáticamente.
 
 | ConVar | Por defecto | Uso |
 |---|---|---|
@@ -67,17 +67,18 @@ Configuración generada: `cfg/sourcemod/callvote/callvote_manager.cfg`.
 | `sm_cvm_debug_mask` | `0` | Core=`1`, Localization=`128`, ambos=`129`. |
 
 `sm_cv_log_mode` es la configuración de logging compartida. El log debug de
-Manager reside en `addons/sourcemod/logs/callvote/callvote_manager.log`, según
-la raíz SourceMod activa. Las frases SQL y sus comandos pertenecen a
-[`callvote_sql`](../database/README.md).
+Manager reside en `addons/sourcemod/logs/callvote_manager.log`, según
+la raíz SourceMod activa. SourceMod prepara el directorio de registros al iniciar. Las traducciones y los comandos de registro pertenecen a
+[`callvote_log`](../database/README.md).
 
 ## Dependencias y seguridad de contexto
 
 Manager necesita el core y Left4DHooks. Confogl no es una dependencia de Manager.
-BuiltinVotes es opcional: el inventario se hace en `OnAllPluginsLoaded`, las
-altas/bajas sólo actualizan `hasBuiltinVotes`. El registro de la biblioteca
-garantiza la disponibilidad de sus natives; Manager consulta ese único flag
-junto con `sm_cvm_builtin_vote`, sin sondeos adicionales por native.
+Manager detecta la extensión opcional BuiltinVotes con
+`LibraryExists("builtinvotes")` en `OnAllPluginsLoaded` y actualiza su estado
+cuando la biblioteca se registra o se retira. Si está disponible y
+`sm_cvm_builtin_vote` está habilitado, comprueba la votación activa y los
+segundos de espera para informar al jugador.
 La carga tardía no reconstruye una votación previa.
 
 Los mensajes diferidos validan el AccountID del snapshot y los rechazos conservan
@@ -92,7 +93,7 @@ queda sin anuncio aunque otro sí tenga una traducción.
 
 ## Validación y despliegue
 
-La suite de seis plugins compila sin warnings con SourceMod Linux 1.12.0.7255.
+La suite de cinco plugins compila sin advertencias con SourceMod Linux 1.12.0.7268.
 Una prueba aislada de los callbacks de Manager verificó 36 comprobaciones:
 disponibilidad de BuiltinVotes, cooldown, rechazo canónico, activación,
 reutilización de slots, limpieza y la matriz de 28 combinaciones modo/tipo.
@@ -103,5 +104,5 @@ lista de plugins original.
 Para la comprobación de juego pendiente, instalar el core y Manager coordinados
 con las frases correspondientes, iniciar un voto permitido y uno rechazado,
 responder F1/F2 y verificar que fuera de una votación no aparece progreso.
-Comprobar también `sm_cvm_enable 0` y anuncios/progreso por separado. SQL continúa
+Comprobar también `sm_cvm_enable 0` y anuncios/progreso por separado. Call Vote Log continúa
 como satélite opcional independiente.

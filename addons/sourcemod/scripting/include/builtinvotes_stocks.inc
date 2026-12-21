@@ -19,8 +19,8 @@
  * this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  * As a special exception, AlliedModders LLC gives you permission to link the
- * code of this program (as well as its derivative works) to "Half-Life 2,"
- * the "Source Engine," the "SourcePawn JIT," and any Game MODs that run on software
+ * code of this program (as well as its derivative works) to "Half-Life 2," the
+ * "Source Engine," the "SourcePawn JIT," and any Game MODs that run on software
  * by the Valve Corporation.  You must obey the GNU General Public License in
  * all respects for all other code used.  Additionally, AlliedModders LLC grants
  * this exception to all derivative works.  AlliedModders LLC defines further
@@ -81,11 +81,11 @@ stock bool DisplayBuiltinVoteToAll(Handle vote, int time)
  * Checks if a game or builtinvote vote is in progress
  *
  * @return				True if voting is allowed, false if voting is in progress
- *							or the cooldown is active.
+ *						or the cooldown is active.
  */
 stock bool IsNewBuiltinVoteAllowed()
 {
-	return (!(IsBuiltinVoteInProgress() || CheckBuiltinVoteDelay() != 0));
+	return (!IsBuiltinVoteInProgress() && CheckBuiltinVoteDelay() == 0);
 }
 
 /**
@@ -155,7 +155,7 @@ stock bool DisplayBuiltinVoteToTeam(Handle vote, int team, int time)
  * Useful for kick/ban votes
  *
  * @param vote				Vote Handle.
- * @param client				Client index not to send vote to
+ * @param client			Client index not to send vote to
  * @param time				Maximum time to leave menu on the screen.
  * @return					True on success, false if this menu already has a vote session
  *							in progress or if the client isn't in the game.
@@ -185,7 +185,7 @@ stock bool DisplayBuiltinVoteToAllButOne(Handle vote, int client, int time)
  * Sends a vote menu to a single team except one player.  See DisplayBuiltinVote() for more information.
  *
  * @param vote				Vote Handle.
- * @param client				Client index not to send vote to.  Team is derived from this client.
+ * @param client			Client index not to send vote to.  Team is derived from this client.
  * @param time				Maximum time to leave menu on the screen.
  * @return					True on success, false if this menu already has a vote session
  *							in progress or the client isn't in the game.

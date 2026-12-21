@@ -1,5 +1,5 @@
 -- ================================================================
--- CallVote Manager - MySQL Base Schema
+-- CallVote Log - MySQL Base Schema
 -- ================================================================
 
 CREATE TABLE IF NOT EXISTS `callvote_log` (
@@ -20,4 +20,4 @@ CREATE TABLE IF NOT EXISTS `callvote_log` (
     KEY `idx_callvote_log_target_steamid64_created` (`target_steamid64`, `created`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-SELECT 'CallVote Manager MySQL base schema installed successfully' AS `status`;
+SELECT 'CallVote Log MySQL base schema installed successfully' AS `status`;

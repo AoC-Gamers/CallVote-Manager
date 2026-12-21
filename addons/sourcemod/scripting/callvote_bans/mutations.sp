@@ -120,14 +120,15 @@ static void CVB_ReplyDatabaseErrorWithSource(int admin, ReplySource replySource)
 
 static bool CVB_ExecuteSQLiteAddBan(int targetAccountId, int banType, int durationMinutes, int adminAccountId, const char[] reasonText)
 {
-	if (g_hSQLiteDB == null)
+	if (g_BansDB == null)
 		return false;
 
 	int currentTime = GetTime();
 	int expiresTimestamp = CVB_GetExpirationTimestamp(durationMinutes);
 
 	char escapedReason[512];
-	g_hSQLiteDB.Escape(reasonText, escapedReason, sizeof(escapedReason));
+	if (!g_BansDB.Escape(reasonText, escapedReason, sizeof(escapedReason)))
+		return false;
 
 	char deactivateQuery[256];
 	FormatEx(
@@ -154,59 +155,59 @@ static bool CVB_ExecuteSQLiteAddBan(int targetAccountId, int banType, int durati
 		escapedReason
 	);
 
-	if (!SQL_FastQuery(g_hSQLiteDB, "BEGIN IMMEDIATE TRANSACTION"))
+	if (!SQL_FastQuery(g_BansDB, "BEGIN IMMEDIATE TRANSACTION"))
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Error starting SQLite transaction for AccountID %d: %s", targetAccountId, error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Error starting SQLite transaction for AccountID %d: %s", targetAccountId, error);
 		return false;
 	}
 
 	bool hasError = false;
 	char error[256];
 
-	if (!SQL_FastQuery(g_hSQLiteDB, deactivateQuery))
+	if (!SQL_FastQuery(g_BansDB, deactivateQuery))
 	{
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Error deactivating previous SQLite bans for AccountID %d: %s", targetAccountId, error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Error deactivating previous SQLite bans for AccountID %d: %s", targetAccountId, error);
 		hasError = true;
 	}
 
-	if (!hasError && !SQL_FastQuery(g_hSQLiteDB, insertQuery))
+	if (!hasError && !SQL_FastQuery(g_BansDB, insertQuery))
 	{
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Error inserting SQLite ban for AccountID %d: %s", targetAccountId, error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Error inserting SQLite ban for AccountID %d: %s", targetAccountId, error);
 		hasError = true;
 	}
 
 	if (hasError)
 	{
-		if (!SQL_FastQuery(g_hSQLiteDB, "ROLLBACK TRANSACTION"))
+		if (!SQL_FastQuery(g_BansDB, "ROLLBACK TRANSACTION"))
 		{
 			char rollbackError[256];
-			SQL_GetError(g_hSQLiteDB, rollbackError, sizeof(rollbackError));
-			CVBLog.SQLite("Error rolling back SQLite transaction for AccountID %d: %s", targetAccountId, rollbackError);
+			SQL_GetError(g_BansDB, rollbackError, sizeof(rollbackError));
+			g_Log.Debug(CVLogMask_SQL, "SQLite", "Error rolling back SQLite transaction for AccountID %d: %s", targetAccountId, rollbackError);
 		}
 
 		return false;
 	}
 
-	if (!SQL_FastQuery(g_hSQLiteDB, "COMMIT TRANSACTION"))
+	if (!SQL_FastQuery(g_BansDB, "COMMIT TRANSACTION"))
 	{
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Error committing SQLite transaction for AccountID %d: %s", targetAccountId, error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Error committing SQLite transaction for AccountID %d: %s", targetAccountId, error);
 
-		if (!SQL_FastQuery(g_hSQLiteDB, "ROLLBACK TRANSACTION"))
+		if (!SQL_FastQuery(g_BansDB, "ROLLBACK TRANSACTION"))
 		{
 			char rollbackError[256];
-			SQL_GetError(g_hSQLiteDB, rollbackError, sizeof(rollbackError));
-			CVBLog.SQLite("Error rolling back failed SQLite commit for AccountID %d: %s", targetAccountId, rollbackError);
+			SQL_GetError(g_BansDB, rollbackError, sizeof(rollbackError));
+			g_Log.Debug(CVLogMask_SQL, "SQLite", "Error rolling back failed SQLite commit for AccountID %d: %s", targetAccountId, rollbackError);
 		}
 
 		return false;
 	}
 
-	CVBLog.SQLite("Inserted SQLite ban for AccountID %d (type=%d duration=%d)", targetAccountId, banType, durationMinutes);
+	g_Log.Debug(CVLogMask_SQL, "SQLite", "Inserted SQLite ban for AccountID %d (type=%d duration=%d)", targetAccountId, banType, durationMinutes);
 	return true;
 }
 
@@ -214,7 +215,7 @@ static bool CVB_ExecuteSQLiteRemoveBan(int targetAccountId, int &affectedRows)
 {
 	affectedRows = 0;
 
-	if (g_hSQLiteDB == null)
+	if (g_BansDB == null)
 		return false;
 
 	char query[512];
@@ -227,15 +228,15 @@ static bool CVB_ExecuteSQLiteRemoveBan(int targetAccountId, int &affectedRows)
 		GetTime()
 	);
 
-	if (!SQL_FastQuery(g_hSQLiteDB, query))
+	if (!SQL_FastQuery(g_BansDB, query))
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Error removing SQLite ban for AccountID %d: %s", targetAccountId, error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Error removing SQLite ban for AccountID %d: %s", targetAccountId, error);
 		return false;
 	}
 
-	affectedRows = SQL_GetAffectedRows(g_hSQLiteDB);
+	affectedRows = SQL_GetAffectedRows(g_BansDB);
 	return true;
 }
 
@@ -273,29 +274,25 @@ static void CVB_FinalizeQueuedBanSuccess(
 	restrictionInfo.ExpiresTimestamp = expiresTimestamp;
 	restrictionInfo.AdminAccountId = adminAccountId;
 	restrictionInfo.SetReason(reason);
-	CVB_UpdateMemoryCache(restrictionInfo);
-	CVBLog.Cache("Restriction cache updated after persist for AccountID %d (type=%d duration=%d expires=%d)", targetAccountId, banType, durationMinutes, expiresTimestamp);
-
+	restrictionInfo.DbSource = CVB_GetActiveDatabase();
 	if (targetOnline)
-	{
-		SetClientRestrictionInfo(liveTarget, banType, durationMinutes, expiresTimestamp, createdTimestamp, adminAccountId, reason);
-	}
+		PublishLocalRestriction(liveTarget, restrictionInfo);
+	g_Log.Debug(CVLogMask_Cache, "Cache", "Restriction cache updated after persist for AccountID %d (type=%d duration=%d expires=%d)", targetAccountId, banType, durationMinutes, expiresTimestamp);
 
 	char liveTargetDisplay[MAX_NAME_LENGTH];
 	strcopy(liveTargetDisplay, sizeof(liveTargetDisplay), targetDisplay);
 	if (targetOnline)
 		GetClientName(liveTarget, liveTargetDisplay, sizeof(liveTargetDisplay));
 
-	char banTypes[64];
-	char durationText[64];
-	GetBanTypeString(banType, banTypes, sizeof(banTypes));
-	CVB_FormatDurationText(admin, durationMinutes, durationText, sizeof(durationText));
-
+	char banTypes[192], durationText[96];
 	if (canReply)
+	{
+		GetRestrictedVoteTypes(banType, banTypes, sizeof(banTypes), admin);
+		FormatDurationLocalized(admin, durationMinutes, durationText, sizeof(durationText));
 		CVB_ReplyToCommandWithSource(admin, replySource, "%t %t", "Tag", "RestrictionApplied", liveTargetDisplay, banTypes, durationText);
+	}
 
-	CVBLog.Event(
-		"Restrict",
+	g_Log.Normal("Restrict",
 		"Applied vote restriction to AccountID %d (type=%d duration=%d adminAccountID=%d target=%s)",
 		targetAccountId,
 		banType,
@@ -306,6 +303,8 @@ static void CVB_FinalizeQueuedBanSuccess(
 
 	if (targetOnline)
 	{
+		GetRestrictedVoteTypes(banType, banTypes, sizeof(banTypes), liveTarget);
+		FormatDurationLocalized(liveTarget, durationMinutes, durationText, sizeof(durationText));
 		if (admin > 0 && IsValidClient(admin))
 			NotifyPlayerRestrictionApplied(liveTarget, admin, "", banTypes, durationText, durationMinutes);
 		else
@@ -314,7 +313,7 @@ static void CVB_FinalizeQueuedBanSuccess(
 		FireOnPlayerRestricted(liveTarget, banType, durationMinutes, admin, reason);
 	}
 
-	CVBLog.Debug(
+	g_Log.Debug(CVLogMask_Core, "Core",
 		"Restriction persisted for AccountID %d (type=%d duration=%d adminUserId=%d liveTarget=%d)",
 		targetAccountId,
 		banType,
@@ -337,8 +336,7 @@ static void CVB_FinalizeQueuedBanFailure(
 	if (CVB_TryResolveCommandIssuer(adminUserId, admin))
 		CVB_ReplyDatabaseErrorWithSource(admin, replySource);
 
-	CVBLog.Event(
-		"BanFailed",
+	g_Log.Normal("BanFailed",
 		"Failed to apply vote restriction to AccountID %d (type=%d duration=%d adminUserId=%d error=%s)",
 		targetAccountId,
 		banType,
@@ -346,7 +344,7 @@ static void CVB_FinalizeQueuedBanFailure(
 		adminUserId,
 		error
 	);
-	CVBLog.MySQL(
+	g_Log.Debug(CVLogMask_SQL, "SQL",
 		"Restriction persist failed for AccountID %d (type=%d duration=%d adminUserId=%d): %s",
 		targetAccountId,
 		banType,
@@ -373,7 +371,7 @@ static void CVB_FinalizeQueuedRemoveSuccess(
 		if (canReply)
 			CVB_ReplyToCommandWithSource(admin, replySource, "%t %t", "Tag", "NoRestrictionFound");
 
-		CVBLog.SQL("No active restriction found for AccountID %d", targetAccountId);
+		g_Log.Debug(CVLogMask_SQL, "SQL", "No active restriction found for AccountID %d", targetAccountId);
 		return;
 	}
 
@@ -382,12 +380,13 @@ static void CVB_FinalizeQueuedRemoveSuccess(
 
 	PlayerRestrictionInfo restrictionInfo;
 	restrictionInfo.Reset(targetAccountId);
-	CVB_UpdateMemoryCache(restrictionInfo);
-	CVBLog.Cache("Restriction cache cleared after unrestrict for AccountID %d", targetAccountId);
+	restrictionInfo.DbSource = CVB_GetActiveDatabase();
+	if (targetOnline)
+		PublishLocalRestriction(liveTarget, restrictionInfo);
+	g_Log.Debug(CVLogMask_Cache, "Cache", "Restriction cache cleared after unrestrict for AccountID %d", targetAccountId);
 
 	if (targetOnline)
 	{
-		SetClientRestrictionInfo(liveTarget, 0, 0, 0, 0, 0, "");
 		CPrintToChat(liveTarget, "%t %t", "Tag", "YourRestrictionRemoved");
 	}
 
@@ -399,14 +398,13 @@ static void CVB_FinalizeQueuedRemoveSuccess(
 	if (canReply)
 		CVB_ReplyToCommandWithSource(admin, replySource, "%t %t", "Tag", "RestrictionRemovedSuccess", liveTargetDisplay);
 
-	CVBLog.Event(
-		"Unrestrict",
+	g_Log.Normal("Unrestrict",
 		"Removed vote restriction for AccountID %d (target=%s)",
 		targetAccountId,
 		liveTargetDisplay
 	);
 
-	CVBLog.SQL("Restriction removed successfully for AccountID %d", targetAccountId);
+	g_Log.Debug(CVLogMask_SQL, "SQL", "Restriction removed successfully for AccountID %d", targetAccountId);
 }
 
 static void CVB_FinalizeQueuedRemoveFailure(
@@ -420,14 +418,13 @@ static void CVB_FinalizeQueuedRemoveFailure(
 	if (CVB_TryResolveCommandIssuer(adminUserId, admin))
 		CVB_ReplyDatabaseErrorWithSource(admin, replySource);
 
-	CVBLog.Event(
-		"UnbanFailed",
+	g_Log.Normal("UnbanFailed",
 		"Failed to remove vote restriction for AccountID %d (adminUserId=%d error=%s)",
 		targetAccountId,
 		adminUserId,
 		error
 	);
-	CVBLog.MySQL("Remove restriction failed for AccountID %d: %s", targetAccountId, error);
+	g_Log.Debug(CVLogMask_SQL, "SQL", "Remove restriction failed for AccountID %d: %s", targetAccountId, error);
 }
 
 bool CVB_QueueAddBan(int admin, int targetAccountId, int requestedTargetClient, int banType, int durationMinutes, const char[] targetDisplay, const char[] reasonText, ReplySource replySource)
@@ -462,7 +459,7 @@ bool CVB_QueueAddBan(int admin, int targetAccountId, int requestedTargetClient, 
 		return true;
 	}
 
-	if (g_hMySQLDB == null)
+	if (g_BansDB == null)
 	{
 		CVB_ReplyDatabaseErrorWithSource(admin, replySource);
 		return false;
@@ -475,7 +472,11 @@ bool CVB_QueueAddBan(int admin, int targetAccountId, int requestedTargetClient, 
 	char escapedReason[512];
 	char targetSteamID64[STEAMID64_EXACT_LENGTH + 1];
 	char adminSteamID64[STEAMID64_EXACT_LENGTH + 1];
-	g_hMySQLDB.Escape(normalizedReason, escapedReason, sizeof(escapedReason));
+	if (!g_BansDB.Escape(normalizedReason, escapedReason, sizeof(escapedReason)))
+	{
+		CVB_ReplyDatabaseErrorWithSource(admin, replySource);
+		return false;
+	}
 
 	if (!SteamIDTools_AccountIDToSteamID64(targetAccountId, targetSteamID64, sizeof(targetSteamID64)))
 	{
@@ -492,51 +493,19 @@ bool CVB_QueueAddBan(int admin, int targetAccountId, int requestedTargetClient, 
 	FormatEx(
 		deactivateQuery,
 		sizeof(deactivateQuery),
-		"UPDATE `%s` SET `is_active` = 0 WHERE `account_id` = %d AND `is_active` = 1",
+		"UPDATE %s SET is_active = 0 WHERE account_id = %d AND is_active = 1",
 		TABLE_BANS,
 		targetAccountId
 	);
 
 	char insertQuery[MAX_QUERY_LENGTH];
-	if (hasAdminSteamID64)
-	{
-		FormatEx(
-			insertQuery,
-			sizeof(insertQuery),
-			"INSERT INTO `%s` (`account_id`, `steamid64`, `ban_type`, `created_timestamp`, `duration_minutes`, `expires_timestamp`, `active_until_timestamp`, `admin_account_id`, `admin_steamid64`, `reason`, `is_active`) "
-			... "VALUES (%d, '%s', %d, %d, %d, %d, %d, %d, '%s', '%s', 1)",
-			TABLE_BANS,
-			targetAccountId,
-			targetSteamID64,
-			banType,
-			currentTime,
-			durationMinutes,
-			expiresTimestamp,
-			activeUntilTimestamp,
-			adminAccountId,
-			adminSteamID64,
-			escapedReason
-		);
-	}
-	else
-	{
-		FormatEx(
-			insertQuery,
-			sizeof(insertQuery),
-			"INSERT INTO `%s` (`account_id`, `steamid64`, `ban_type`, `created_timestamp`, `duration_minutes`, `expires_timestamp`, `active_until_timestamp`, `admin_account_id`, `admin_steamid64`, `reason`, `is_active`) "
-			... "VALUES (%d, '%s', %d, %d, %d, %d, %d, %d, NULL, '%s', 1)",
-			TABLE_BANS,
-			targetAccountId,
-			targetSteamID64,
-			banType,
-			currentTime,
-			durationMinutes,
-			expiresTimestamp,
-			activeUntilTimestamp,
-			adminAccountId,
-			escapedReason
-		);
-	}
+	// Only digits produced by SteamIDTools or the SQL literal NULL enter this field.
+	FormatEx(insertQuery, sizeof(insertQuery),
+		"INSERT INTO %s (account_id, steamid64, ban_type, created_timestamp, duration_minutes, expires_timestamp, "
+		... "active_until_timestamp, admin_account_id, admin_steamid64, reason, is_active) "
+		... "VALUES (%d, '%s', %d, %d, %d, %d, %d, %d, %s, '%s', 1)",
+		TABLE_BANS, targetAccountId, targetSteamID64, banType, currentTime, durationMinutes,
+		expiresTimestamp, activeUntilTimestamp, adminAccountId, hasAdminSteamID64 ? adminSteamID64 : "NULL", escapedReason);
 
 	DataPack context = CVB_CreateAddBanContextPack(
 		CVB_GetCommandIssuerUserId(admin),
@@ -554,9 +523,9 @@ bool CVB_QueueAddBan(int admin, int targetAccountId, int requestedTargetClient, 
 	txn.AddQuery(deactivateQuery);
 	txn.AddQuery(insertQuery);
 
-	CVBLog.MySQL("Queue add ban deactivate query: %s", deactivateQuery);
-	CVBLog.MySQL("Queue add ban insert query: %s", insertQuery);
-	SQL_ExecuteTransaction(g_hMySQLDB, txn, CVB_OnAddBanTxnSuccess, CVB_OnAddBanTxnFailure, context, DBPrio_High);
+	g_Log.Debug(CVLogMask_SQL, "SQL", "Queue add ban deactivate query: %s", deactivateQuery);
+	g_Log.Debug(CVLogMask_SQL, "SQL", "Queue add ban insert query: %s", insertQuery);
+	SQL_ExecuteTransaction(g_BansDB, txn, CVB_OnAddBanTxnSuccess, CVB_OnAddBanTxnFailure, context, DBPrio_High);
 	return true;
 }
 
@@ -582,7 +551,7 @@ bool CVB_QueueRemoveBan(int admin, int targetAccountId, int requestedTargetClien
 		return true;
 	}
 
-	if (g_hMySQLDB == null)
+	if (g_BansDB == null)
 	{
 		CVB_ReplyDatabaseErrorWithSource(admin, replySource);
 		return false;
@@ -592,7 +561,7 @@ bool CVB_QueueRemoveBan(int admin, int targetAccountId, int requestedTargetClien
 	FormatEx(
 		query,
 		sizeof(query),
-		"UPDATE `%s` SET `is_active` = 0 WHERE `account_id` = %d AND `is_active` = 1 AND `active_until_timestamp` > %d",
+		"UPDATE %s SET is_active = 0 WHERE account_id = %d AND is_active = 1 AND active_until_timestamp > %d",
 		TABLE_BANS,
 		targetAccountId,
 		GetTime()
@@ -606,8 +575,8 @@ bool CVB_QueueRemoveBan(int admin, int targetAccountId, int requestedTargetClien
 		targetDisplay
 	);
 
-	CVBLog.MySQL("Queue remove ban query: %s", query);
-	SQL_TQuery(g_hMySQLDB, CVB_OnRemoveBanCompleted, query, context, DBPrio_High);
+	g_Log.Debug(CVLogMask_SQL, "SQL", "Queue remove ban query: %s", query);
+	SQL_TQuery(g_BansDB, CVB_OnRemoveBanCompleted, query, context, DBPrio_High);
 	return true;
 }
 
@@ -619,7 +588,7 @@ public void CVB_OnAddBanTxnSuccess(Database db, any data, int numQueries, DBResu
 	CVB_ReadAddBanContext(context, addContext);
 	delete context;
 
-	CVBLog.SQL(
+	g_Log.Debug(CVLogMask_SQL, "SQL",
 		"Restriction inserted successfully for AccountID %d (type=%d duration=%d queries=%d)",
 		addContext.TargetAccountId,
 		addContext.RestrictionMask,
@@ -648,7 +617,7 @@ public void CVB_OnAddBanTxnFailure(Database db, any data, int numQueries, const 
 	CVB_ReadAddBanContext(context, addContext);
 	delete context;
 
-	CVBLog.MySQL(
+	g_Log.Debug(CVLogMask_SQL, "SQL",
 		"Insert ban transaction failed for AccountID %d (type=%d duration=%d failIndex=%d numQueries=%d): %s",
 		addContext.TargetAccountId,
 		addContext.RestrictionMask,
@@ -694,13 +663,10 @@ public void CVB_OnRemoveBanCompleted(Database db, DBResultSet results, const cha
 
 bool ApplyBanToPlayer(int admin, int target, int banType, int durationMinutes, const char[] reason)
 {
-	char normalizedReason[256];
-	NormalizeBanReason(reason, normalizedReason, sizeof(normalizedReason));
-
 	char targetName[MAX_NAME_LENGTH];
 	GetClientName(target, targetName, sizeof(targetName));
 
-	return CVB_QueueAddBan(admin, GetSteamAccountID(target), target, banType, durationMinutes, targetName, normalizedReason, GetCmdReplySource());
+	return CVB_QueueAddBan(admin, GetSteamAccountID(target), target, banType, durationMinutes, targetName, reason, GetCmdReplySource());
 }
 
 bool ApplyUnbanToPlayer(int admin, int target)

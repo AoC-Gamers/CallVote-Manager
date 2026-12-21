@@ -46,12 +46,13 @@ forward void CVB_OnPlayerRestricted(int target, int restrictionMask, int duratio
  * Checks whether a connected player currently has any active vote restriction.
  *
  * @param client        Client index
+ * @param mask          Optional active mask, zero for a clear or unverified account.
  * @return              true if an active restriction exists.
  *                      This native is fail-closed and may also return true
  *                      when the backend state could not be validated.
  * @error               Invalid client index
  */
-native bool CVB_HasActiveRestriction(int client);
+native bool CVB_HasActiveRestriction(int client, int &mask = 0);
 
 /**
  * Returns the active restriction mask for a connected player.

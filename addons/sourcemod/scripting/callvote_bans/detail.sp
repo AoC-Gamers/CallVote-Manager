@@ -19,71 +19,30 @@ enum CVBLookupStatus
 	CVBLookup_Error
 }
 
-static void CVB_BuildActiveBanLookupQuery(char[] query, int maxLen, SourceDB source, int accountId)
-{
-	int iLen = 0;
-
-	if (source == SourceDB_MySQL)
-	{
-		iLen += Format(query[iLen], maxLen - iLen, "SELECT `ban_type`, `created_timestamp`, `duration_minutes`, `expires_timestamp`, ");
-		iLen += Format(query[iLen], maxLen - iLen, "COALESCE(`admin_account_id`, 0), COALESCE(`reason`, '') ");
-		iLen += Format(query[iLen], maxLen - iLen, "FROM `%s` WHERE `account_id` = %d AND `is_active` = 1 ", TABLE_BANS, accountId);
-		iLen += Format(query[iLen], maxLen - iLen, "AND `active_until_timestamp` > %d ", GetTime());
-		iLen += Format(query[iLen], maxLen - iLen, "ORDER BY `created_timestamp` DESC LIMIT 1");
-		return;
-	}
-
-	iLen += Format(query[iLen], maxLen - iLen, "SELECT ban_type, created_timestamp, duration_minutes, expires_timestamp, ");
-	iLen += Format(query[iLen], maxLen - iLen, "COALESCE(admin_account_id, 0), COALESCE(reason, '') ");
-	iLen += Format(query[iLen], maxLen - iLen, "FROM %s WHERE account_id = %d AND is_active = 1 ", TABLE_BANS, accountId);
-	iLen += Format(query[iLen], maxLen - iLen, "AND (expires_timestamp = 0 OR expires_timestamp > %d) ", GetTime());
-	iLen += Format(query[iLen], maxLen - iLen, "ORDER BY created_timestamp DESC LIMIT 1");
-}
-
 static void CVB_BuildFullRestrictionLookupQuery(char[] query, int maxLen, SourceDB source, int accountId)
 {
-	int iLen = 0;
+	char active[80];
+	if (source == SourceDB_SQLite)
+		FormatEx(active, sizeof(active), "(expires_timestamp = 0 OR expires_timestamp > %d)", GetTime());
+	else
+		FormatEx(active, sizeof(active), "active_until_timestamp > %d", GetTime());
 
-	if (source == SourceDB_MySQL)
-	{
-		iLen += Format(query[iLen], maxLen - iLen, "SELECT `ban_type`, `expires_timestamp`, `created_timestamp`, `duration_minutes`, ");
-		iLen += Format(query[iLen], maxLen - iLen, "COALESCE(`admin_account_id`, 0), COALESCE(`reason`, '') ");
-		iLen += Format(query[iLen], maxLen - iLen, "FROM `%s` WHERE `account_id` = %d AND `is_active` = 1 ", TABLE_BANS, accountId);
-		iLen += Format(query[iLen], maxLen - iLen, "AND `active_until_timestamp` > %d ", GetTime());
-		iLen += Format(query[iLen], maxLen - iLen, "ORDER BY `created_timestamp` DESC LIMIT 1");
-		return;
-	}
-
-	iLen += Format(query[iLen], maxLen - iLen, "SELECT ban_type, expires_timestamp, created_timestamp, duration_minutes, ");
-	iLen += Format(query[iLen], maxLen - iLen, "COALESCE(admin_account_id, 0), COALESCE(reason, '') ");
-	iLen += Format(query[iLen], maxLen - iLen, "FROM %s WHERE account_id = %d AND is_active = 1 ", TABLE_BANS, accountId);
-	iLen += Format(query[iLen], maxLen - iLen, "AND (expires_timestamp = 0 OR expires_timestamp > %d) ", GetTime());
-	iLen += Format(query[iLen], maxLen - iLen, "ORDER BY created_timestamp DESC LIMIT 1");
-}
-
-static bool CVB_FillActiveRestrictionInfoFromRow(DBResultSet results, SourceDB source, PlayerRestrictionInfo restrictionInfo)
-{
-	if (!results.FetchRow())
-		return false;
-
-	restrictionInfo.RestrictionMask = results.FetchInt(0);
-	restrictionInfo.CreatedTimestamp = results.FetchInt(1);
-	restrictionInfo.DurationMinutes = results.FetchInt(2);
-	restrictionInfo.ExpiresTimestamp = results.FetchInt(3);
-	restrictionInfo.AdminAccountId = results.FetchInt(4);
-
-	char reason[128];
-	results.FetchString(5, reason, sizeof(reason));
-	restrictionInfo.SetReason(reason);
-	restrictionInfo.DbSource = source;
-	return true;
+	FormatEx(query, maxLen,
+		"SELECT ban_type, expires_timestamp, created_timestamp, duration_minutes, COALESCE(admin_account_id, 0), COALESCE(reason, '') "
+		... "FROM %s WHERE account_id = %d AND is_active = 1 AND %s ORDER BY created_timestamp DESC, id DESC LIMIT 1",
+		TABLE_BANS, accountId, active);
 }
 
 static bool CVB_FillFullRestrictionInfoFromRow(DBResultSet results, SourceDB source, PlayerRestrictionInfo restrictionInfo)
 {
 	if (!results.FetchRow())
 		return false;
+	CVB_ReadRestrictionRow(results, source, restrictionInfo);
+	return true;
+}
 
+void CVB_ReadRestrictionRow(DBResultSet results, SourceDB source, PlayerRestrictionInfo restrictionInfo)
+{
 	restrictionInfo.RestrictionMask = results.FetchInt(0);
 	restrictionInfo.ExpiresTimestamp = results.FetchInt(1);
 	restrictionInfo.CreatedTimestamp = results.FetchInt(2);
@@ -94,54 +53,26 @@ static bool CVB_FillFullRestrictionInfoFromRow(DBResultSet results, SourceDB sou
 	results.FetchString(5, reason, sizeof(reason));
 	restrictionInfo.SetReason(reason);
 	restrictionInfo.DbSource = source;
-	return true;
-}
-
-CVBLookupStatus CVB_CheckMysqlActiveRestriction(PlayerRestrictionInfo restrictionInfo)
-{
-	if (g_hMySQLDB == null)
-		return CVBLookup_Error;
-
-	char query[512];
-	CVB_BuildActiveBanLookupQuery(query, sizeof(query), SourceDB_MySQL, restrictionInfo.AccountId);
-
-	DBResultSet results = SQL_Query(g_hMySQLDB, query);
-	if (results == null)
-	{
-		char error[256];
-		SQL_GetError(g_hMySQLDB, error, sizeof(error));
-		CVBLog.MySQL("Error checking MySQL active restriction: %s", error);
-		return CVBLookup_Error;
-	}
-
-	if (!CVB_FillActiveRestrictionInfoFromRow(results, SourceDB_MySQL, restrictionInfo))
-	{
-		delete results;
-		return CVBLookup_NotFound;
-	}
-
-	delete results;
-	return CVBLookup_Found;
 }
 
 CVBLookupStatus CVB_CheckSQLiteActiveRestriction(PlayerRestrictionInfo restrictionInfo)
 {
-	if (g_hSQLiteDB == null)
+	if (g_BansDB == null)
 		return CVBLookup_Error;
 
 	char query[512];
-	CVB_BuildActiveBanLookupQuery(query, sizeof(query), SourceDB_SQLite, restrictionInfo.AccountId);
+	CVB_BuildFullRestrictionLookupQuery(query, sizeof(query), SourceDB_SQLite, restrictionInfo.AccountId);
 
-	DBResultSet results = SQL_Query(g_hSQLiteDB, query);
+	DBResultSet results = SQL_Query(g_BansDB, query);
 	if (results == null)
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("Error checking SQLite active restriction: %s", error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "Error checking SQLite active restriction: %s", error);
 		return CVBLookup_Error;
 	}
 
-	if (!CVB_FillActiveRestrictionInfoFromRow(results, SourceDB_SQLite, restrictionInfo))
+	if (!CVB_FillFullRestrictionInfoFromRow(results, SourceDB_SQLite, restrictionInfo))
 	{
 		delete results;
 		return CVBLookup_NotFound;
@@ -149,23 +80,6 @@ CVBLookupStatus CVB_CheckSQLiteActiveRestriction(PlayerRestrictionInfo restricti
 
 	delete results;
 	return CVBLookup_Found;
-}
-
-CVBLookupStatus CVB_CheckActiveRestriction(PlayerRestrictionInfo restrictionInfo)
-{
-	switch (CVB_GetActiveDatabase())
-	{
-		case SourceDB_MySQL:
-		{
-			return CVB_CheckMysqlActiveRestriction(restrictionInfo);
-		}
-		case SourceDB_SQLite:
-		{
-			return CVB_CheckSQLiteActiveRestriction(restrictionInfo);
-		}
-	}
-
-	return CVBLookup_Error;
 }
 
 static DataPack CVB_CreateFullLookupContextPack(int adminUserId, ReplySource replySource, int targetAccountId, int requestedTargetClient, const char[] targetDisplay)
@@ -221,7 +135,7 @@ static void CVB_SendFullRestrictionStatusReply(PlayerRestrictionInfo restriction
 
 	char banTypes[128];
 	char expiration[64];
-	restrictionInfo.GetBanTypeString(banTypes, sizeof(banTypes));
+	GetRestrictedVoteTypes(restrictionInfo.RestrictionMask, banTypes, sizeof(banTypes), admin);
 
 	if (restrictionInfo.ExpiresTimestamp == 0)
 		Format(expiration, sizeof(expiration), "%T", "RestrictionStatusPermanent", admin);
@@ -246,16 +160,7 @@ static void CVB_FinalizeFullRestrictionLookup(
 	if (!CVB_TryResolveCommandIssuer(adminUserId, admin))
 		return;
 
-	if (hasRestriction)
-	{
-		CVB_UpdateMemoryCache(restrictionInfo);
-	}
-	else
-	{
-		restrictionInfo.Clear();
-		CVB_UpdateMemoryCache(restrictionInfo);
-	}
-
+	// A status reply must never overwrite a more recent mutation or policy refresh.
 	int liveTarget = NO_INDEX;
 	if (requestedTargetClient > 0 && IsValidClient(requestedTargetClient) && GetSteamAccountID(requestedTargetClient) == restrictionInfo.AccountId)
 	{
@@ -265,9 +170,6 @@ static void CVB_FinalizeFullRestrictionLookup(
 	{
 		liveTarget = FindClientByAccountID(restrictionInfo.AccountId);
 	}
-
-	if (liveTarget != NO_INDEX && IsValidClientIndex(liveTarget))
-		SetClientLoadState(liveTarget, restrictionInfo.AccountId, ClientBanLoad_Ready);
 
 	CVB_SendFullRestrictionStatusReply(restrictionInfo, admin, replySource, liveTarget, targetDisplay, hasRestriction);
 }
@@ -280,18 +182,18 @@ static void CVB_ProcessSQLiteFullRestrictionLookup(
 	const char[] targetDisplay
 )
 {
-	if (g_hSQLiteDB == null)
+	if (g_BansDB == null)
 		return;
 
 	char query[MAX_QUERY_LENGTH];
 	CVB_BuildFullRestrictionLookupQuery(query, sizeof(query), SourceDB_SQLite, targetAccountId);
 
-	DBResultSet results = SQL_Query(g_hSQLiteDB, query);
+	DBResultSet results = SQL_Query(g_BansDB, query);
 	if (results == null)
 	{
 		char error[256];
-		SQL_GetError(g_hSQLiteDB, error, sizeof(error));
-		CVBLog.SQLite("SQLite full lookup failed for AccountID %d: %s", targetAccountId, error);
+		SQL_GetError(g_BansDB, error, sizeof(error));
+		g_Log.Debug(CVLogMask_SQL, "SQLite", "SQLite full lookup failed for AccountID %d: %s", targetAccountId, error);
 		CVB_ReplyFullLookupDatabaseError(admin, replySource, error);
 		return;
 	}
@@ -327,18 +229,18 @@ void CVB_QueueFullRestrictionLookup(int admin, int targetAccountId, int requeste
 		return;
 	}
 
-	if (g_hMySQLDB == null)
+	if (g_BansDB == null)
 	{
-		CVB_ReplyFullLookupDatabaseError(admin, replySource, "MySQL connection is not available");
+		CVB_ReplyFullLookupDatabaseError(admin, replySource, "Remote connection is not available");
 		return;
 	}
 
 	char query[MAX_QUERY_LENGTH];
-	CVB_BuildFullRestrictionLookupQuery(query, sizeof(query), SourceDB_MySQL, targetAccountId);
+	CVB_BuildFullRestrictionLookupQuery(query, sizeof(query), g_BansSource, targetAccountId);
 
 	DataPack context = CVB_CreateFullLookupContextPack(CVB_GetCommandIssuerUserId(admin), replySource, targetAccountId, requestedTargetClient, targetDisplay);
 
-	SQL_TQuery(g_hMySQLDB, CVB_OnFullRestrictionLookupCompleted, query, context, DBPrio_Normal);
+	SQL_TQuery(g_BansDB, CVB_OnFullRestrictionLookupCompleted, query, context, DBPrio_Normal);
 }
 
 public void CVB_OnFullRestrictionLookupCompleted(Database db, DBResultSet results, const char[] error, any data)
@@ -355,16 +257,16 @@ public void CVB_OnFullRestrictionLookupCompleted(Database db, DBResultSet result
 
 	if (results == null)
 	{
-		CVBLog.MySQL("MySQL full lookup failed for AccountID %d: %s", lookupContext.TargetAccountId, error);
+		g_Log.Debug(CVLogMask_SQL, "SQL", "Remote full lookup failed for AccountID %d: %s", lookupContext.TargetAccountId, error);
 		CVB_ReplyFullLookupDatabaseError(admin, lookupContext.ReplySource, error);
 		return;
 	}
 
 	PlayerRestrictionInfo restrictionInfo;
 	restrictionInfo.Reset(lookupContext.TargetAccountId);
-	restrictionInfo.DbSource = SourceDB_MySQL;
+	restrictionInfo.DbSource = g_BansSource;
 
-	if (CVB_FillFullRestrictionInfoFromRow(results, SourceDB_MySQL, restrictionInfo))
+	if (CVB_FillFullRestrictionInfoFromRow(results, g_BansSource, restrictionInfo))
 	{
 		CVB_FinalizeFullRestrictionLookup(lookupContext.AdminUserId, lookupContext.ReplySource, lookupContext.RequestedTargetClient, lookupContext.TargetDisplay, restrictionInfo, true);
 	}

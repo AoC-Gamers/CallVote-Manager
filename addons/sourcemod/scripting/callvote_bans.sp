@@ -4,17 +4,17 @@
 #include <sourcemod>
 #include <colors>
 #include <callvote_stock>
-#include <callvote_localizer>
 #include <language_manager>
+#include <steamidtools/clients>
 #include <steamidtools/commands>
 
 #undef REQUIRE_PLUGIN
 #include <callvote_core>
+#include <adminmenu>
+#include <l4d2_commcore>
 #define REQUIRE_PLUGIN
 
-#define PLUGIN_VERSION	 "2.1.1"
-#define CVB_LOG_TAG		 "CVB"
-#define CVB_LOG_FILE	 "callvote_bans.log"
+#define PLUGIN_VERSION	 "2.2.0"
 
 #define MAX_QUERY_LENGTH 2048
 
@@ -22,153 +22,20 @@ ConVar
 	g_cvarEnable,
 	g_cvarMemoryCache,
 	g_cvarAnnounceJoin,
-	g_cvarSQLConfig,
-	g_cvarLogMode,
-	g_cvarDebugMask;
+	g_cvarSQLConfig;
 
-// Unified in-memory cache using AccountID as key
-StringMap g_smClientCache;	  // Unified in-memory cache for restriction information
-
-Database
-	g_hSQLiteDB,	// Local SQLite bans backend
-	g_hMySQLDB;		// Main database
+Database g_BansDB;
+SourceDB g_BansSource;
+bool g_UsingFallback;
 
 bool
-	g_bLateLoad,
 	g_bCallVoteCoreLibrary,
-	g_bMySQLConnecting;
+	g_bDBConnecting,
+	g_bConfigsExecuted;
 
-CallVoteLogger g_Log = null;
+CallVoteLogger g_Log;
 Localizer g_loc = null;
 
-/**
- * Client state structure for connected players only
- */
-enum ClientBanLoadState
-{
-	ClientBanLoad_Uninitialized = 0,
-	ClientBanLoad_Ready
-}
-
-enum struct ClientState
-{
-	int				   accountId;	 // Player's AccountID
-	ClientBanLoadState loadState;
-}
-
-ClientState g_ClientStates[MAXPLAYERS + 1];
-
-void		ResetClientState(int client)
-{
-	if (!IsValidClientIndex(client))
-		return;
-
-	g_ClientStates[client].accountId = 0;
-	g_ClientStates[client].loadState = ClientBanLoad_Uninitialized;
-}
-
-void SetClientLoadState(int client, int accountId, ClientBanLoadState loadState)
-{
-	if (!IsValidClientIndex(client))
-		return;
-
-	g_ClientStates[client].accountId = accountId;
-	g_ClientStates[client].loadState = loadState;
-}
-
-methodmap CVBLog
-{
-
-	public 	static void Event(const char[] eventTag, const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Normal(eventTag, "%s", sFormat);
-	}
-
-	public 	static void Debug(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_Core, "Core", "%s", sFormat);
-	}
-
-	public 	static void SQL(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_SQL, "SQL", "%s", sFormat);
-	}
-
-	public 	static void MySQL(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_SQL, "MySQL", "%s", sFormat);
-	}
-
-	public 	static void SQLite(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_SQL, "SQLite", "%s", sFormat);
-	}
-
-	public 	static void Cache(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_Cache, "Cache", "%s", sFormat);
-	}
-
-	public 	static void Commands(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_Commands, "Commands", "%s", sFormat);
-	}
-
-	public 	static void Identity(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_Identity, "Identity", "%s", sFormat);
-	}
-
-	public 	static void Core(const char[] message, any...)
-	{
-		if (g_Log == null)
-			return;
-
-		static char sFormat[1024];
-		VFormat(sFormat, sizeof(sFormat), message, 2);
-		g_Log.Debug(CVLogMask_Core, "Core", "%s", sFormat);
-	}
-}
 
 /*****************************************************************
 			L I B R A R Y   I N C L U D E S
@@ -184,6 +51,7 @@ methodmap CVBLog
 #include "callvote_bans/mutations.sp"
 #include "callvote_bans/commands.sp"
 #include "callvote_bans/policy.sp"
+#include "callvote_bans/adminmenu.sp"
 
 /*****************************************************************
 			P L U G I N   I N F O
@@ -199,11 +67,6 @@ public Plugin myinfo =
 
 }
 
-static void CVB_RefreshLibraryState()
-{
-	g_bCallVoteCoreLibrary = LibraryExists(L4D2VOTES_LIBRARY);
-}
-
 /*****************************************************************
 			F O R W A R D   P U B L I C S
 *****************************************************************/
@@ -214,39 +77,44 @@ public APLRes AskPluginLoad2(Handle hMyself, bool bLate, char[] sError, int iErr
 	RegisterNatives();
 	RegPluginLibrary("callvote_bans");
 
-	g_bLateLoad = bLate;
 	return APLRes_Success;
 }
 
 public void OnAllPluginsLoaded()
 {
-	CVB_RefreshLibraryState();
-
-	if (!g_bLateLoad)
-		return;
-
-	for (int i = 1; i <= MaxClients; i++)
-	{
-		if (!IsValidClient(i))
-			continue;
-
-		OnClientMemoryCacheConnect(i);
-	}
+	g_bCallVoteCoreLibrary = LibraryExists(CALLVOTE_CORE_LIBRARY);
+	g_bAdminMenuLibrary = LibraryExists(CALLVOTE_ADMINMENU_LIBRARY);
+	g_bL4D2CommCoreLibrary = LibraryExists(L4D2_COMMCORE_LIBRARY);
+	CVBAdminMenu_TryBindAdminMenu(0);
 }
 
 public void OnLibraryRemoved(const char[] sName)
 {
-	if (StrEqual(sName, L4D2VOTES_LIBRARY))
+	if (StrEqual(sName, CALLVOTE_CORE_LIBRARY))
 	{
 		g_bCallVoteCoreLibrary = false;
 		CVB_ClearVoteBlock();
 	}
+	else if (StrEqual(sName, CALLVOTE_ADMINMENU_LIBRARY, false))
+	{
+		g_bAdminMenuLibrary = false;
+		g_hCVBAdminTopMenu = null;
+	}
+	else if (StrEqual(sName, L4D2_COMMCORE_LIBRARY, false))
+		g_bL4D2CommCoreLibrary = false;
 }
 
 public void OnLibraryAdded(const char[] sName)
 {
-	if (StrEqual(sName, L4D2VOTES_LIBRARY))
+	if (StrEqual(sName, CALLVOTE_CORE_LIBRARY))
 		g_bCallVoteCoreLibrary = true;
+	else if (StrEqual(sName, CALLVOTE_ADMINMENU_LIBRARY, false))
+	{
+		g_bAdminMenuLibrary = true;
+		RequestFrame(CVBAdminMenu_TryBindAdminMenu);
+	}
+	else if (StrEqual(sName, L4D2_COMMCORE_LIBRARY, false))
+		g_bL4D2CommCoreLibrary = true;
 }
 
 public void OnPluginStart()
@@ -257,31 +125,31 @@ public void OnPluginStart()
 	LoadTranslations("callvote_bans.phrases");
 	LoadTranslations("callvote_common.phrases");
 	LoadTranslations("common.phrases");
-	HookEvent("player_team", Event_PlayerTeam);
 
 	g_cvarEnable	   = CreateConVar("sm_cvb_enable", "1", "Enable plugin", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_cvarMemoryCache  = CreateConVar("sm_cvb_memory_cache", "1", "Enable in-memory cache for ban lookups", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_cvarMemoryCache  = CreateConVar("sm_cvb_memory_cache", "1", "Reuse local SQLite restrictions. Remote policy snapshots always expire after two seconds.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 	g_cvarAnnounceJoin = CreateConVar("sm_cvb_announce_join", "1", "0=off, 1=admins, 2=everyone", FCVAR_NOTIFY, true, 0.0, true, 2.0);
-	g_cvarSQLConfig	   = CreateConVar("sm_cvb_sql_config", "callvote", "Database config name from databases.cfg for the MySQL backend", FCVAR_NOTIFY);
-	g_cvarLogMode	   = CallVoteEnsureLogModeConVar();
-	g_cvarDebugMask	   = CreateConVar("sm_cvb_debug_mask", "0", "Debug mask for callvote_bans. Core=1 SQL=2 Cache=4 Commands=8 Identity=16 All=255.", FCVAR_NONE, true, 0.0, true, 255.0);
-	g_Log			   = new CallVoteLogger(CVB_LOG_TAG, CVB_LOG_FILE, g_cvarLogMode, g_cvarDebugMask);
+	g_cvarSQLConfig	   = CreateConVar("sm_cvb_sql_config", "callvote", "Database config name from databases.cfg for MySQL, PostgreSQL or SQLite", FCVAR_NOTIFY);
+	ConVar logMode = CreateConVar("sm_cv_log_mode", "0", "CallVote suite log mode. 0=off, 1=normal, 2=debug.", FCVAR_NONE, true, 0.0, true, 2.0);
+	ConVar debugMask = CreateConVar("sm_cvb_debug_mask", "0", "Debug mask for callvote_bans. Core=1 SQL=2 Cache=4 Commands=8 All=255.", FCVAR_NONE, true, 0.0, true, 255.0);
+	g_Log.Init("CVB", "callvote_bans.log", logMode, debugMask);
 
-	CallVoteAutoExecConfig(true, "callvote_bans");
+	AutoExecConfig(false, "callvote_bans");
 	HookConVarChange(g_cvarEnable, CVB_OnEnableChanged);
 
-	InitMemoryCache();
+	CreateTimer(CVB_REFRESH_INTERVAL, Timer_RefreshRestrictions, _, TIMER_REPEAT);
 	RegisterCommands();
+	RegisterPanelCommands();
 }
 
 public void OnConfigsExecuted()
 {
-	EnsureCallVoteDebugLogFolderForMode(g_cvarLogMode);
-
+	g_bConfigsExecuted = true;
 	if (!g_cvarEnable.BoolValue)
 		return;
 
 	InitDatabase();
+	QueueRestrictionRefresh();
 }
 
 public void OnPluginEnd()
@@ -293,14 +161,22 @@ public void OnPluginEnd()
 	}
 
 	CloseDatabase();
-	CloseMemoryCache();
 	CloseForwards();
-
-	if (g_Log != null)
-		delete g_Log;
 }
 
 public void OnClientPostAdminCheck(int client)
+{
+	CheckJoiningPlayer(client);
+}
+
+void ResolvePendingSQLiteJoins()
+{
+	for (int client = 1; client <= MaxClients; client++)
+		if (g_AnnounceAfterLookup[client])
+			CheckJoiningPlayer(client);
+}
+
+void CheckJoiningPlayer(int client)
 {
 	if (!g_cvarEnable.BoolValue || !IsValidClient(client))
 		return;
@@ -309,31 +185,22 @@ public void OnClientPostAdminCheck(int client)
 	if (!TryGetConnectedAccountId(client, accountId))
 		return;
 
-	PlayerRestrictionInfo restrictionInfo;
-	restrictionInfo.Reset(accountId);
-
-	CVBLookupStatus status = CVB_LoadRestrictionInfo(restrictionInfo, false);
-	SetClientLoadState(client, accountId, status == CVBLookup_Error ? ClientBanLoad_Uninitialized : ClientBanLoad_Ready);
-
-	if (status == CVBLookup_Found)
+	ClearClientRestrictionState(client);
+	if (g_bDBConnecting || CVB_IsRemoteDatabase(g_BansSource))
 	{
-		CVBLog.Debug("Player %N has active vote restrictions (AccountID: %d restrictionMask=%d)", client, restrictionInfo.AccountId, restrictionInfo.RestrictionMask);
-		AnnouncerJoin(client);
+		g_AnnounceAfterLookup[client] = true;
+		QueueRestrictionRefresh();
 		return;
 	}
 
-	if (status == CVBLookup_Error)
-	{
-		CVBLog.SQL("Failed to validate restriction state for %N (AccountID: %d) during post admin check", client, restrictionInfo.AccountId);
-	}
+	PlayerRestrictionInfo info;
+	if (CVB_LoadRestrictionInfo(client, accountId, info) == CVBLookup_Found)
+		AnnouncerJoin(client);
 }
 
 void AnnouncerJoin(int client)
 {
 	if (!g_cvarEnable.BoolValue || !g_bCallVoteCoreLibrary || g_cvarAnnounceJoin.IntValue == 0 || !IsValidClient(client))
-		return;
-
-	if (!IsClientBannedWithInfo(client))
 		return;
 
 	switch (g_cvarAnnounceJoin.IntValue)
@@ -358,36 +225,11 @@ void AnnouncerJoin(int client)
 		}
 	}
 
-	CVBLog.Debug("Anunciado jugador con restricciones: %N", client);
+	g_Log.Debug(CVLogMask_Core, "Core", "Anunciado jugador con restricciones: %N", client);
 }
 
 public void OnClientDisconnect(int client)
 {
-	OnClientMemoryCacheDisconnect(client);
-}
-
-public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
-{
-	if (!g_cvarEnable.BoolValue)
-		return;
-
-	if (!event.GetBool("disconnect", false))
-		return;
-
-	int userId = event.GetInt("userid", 0);
-	int client = GetClientOfUserId(userId);
-	if (!IsValidClientIndex(client) || IsFakeClient(client))
-		return;
-
-	int accountId = g_ClientStates[client].accountId;
-	if (accountId <= 0)
-		accountId = GetClientAccountID(client);
-
-	if (accountId > 0)
-	{
-		CVB_RemoveMemoryCacheEntry(accountId);
-		CVBLog.Cache("player_team disconnect detected for client %d; purged memory cache for AccountID %d", client, accountId);
-	}
-
-	OnClientMemoryCacheDisconnect(client);
+	CVBAdminMenu_ResetState(client);
+	ClearClientRestrictionState(client);
 }

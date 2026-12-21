@@ -4,15 +4,13 @@
 #include <sourcemod>
 #include <colors>
 #include <dbi>
-#include <steamidtools/commands>
+#include <steamidtools/clients>
 
 #undef REQUIRE_PLUGIN
 #include <callvote_core>
 #define REQUIRE_PLUGIN
 
-#define PLUGIN_VERSION "1.6.0"
-#define CVKL_LOG_TAG "CVKL"
-#define CVKL_LOG_FILE "callvote_kicklimit.log"
+#define PLUGIN_VERSION "1.7.0"
 #define CVKL_SQL_QUERY_LENGTH 600
 #define CVKL_WINDOW_SECONDS 86400
 #define CVKL_CACHE_MAX_SECONDS 60
@@ -25,16 +23,9 @@ enum KickCountLoadState
 	KickCount_Ready
 }
 
-enum SQLDriver
-{
-	SQL_MySQL = 0,
-	SQL_SQLite
-}
-
 enum struct PlayerInfo
 {
 	int AccountID;
-	int Kick;
 	KickCountLoadState LoadState;
 	int RequestId;
 }
@@ -52,12 +43,12 @@ enum struct RuntimeState
 
 	void DetectLibraries()
 	{
-		this.hasCore = LibraryExists(L4D2VOTES_LIBRARY);
+		this.hasCore = LibraryExists(CALLVOTE_CORE_LIBRARY);
 	}
 
 	void SetLibraryAvailability(const char[] name, bool available)
 	{
-		if (StrEqual(name, L4D2VOTES_LIBRARY))
+		if (StrEqual(name, CALLVOTE_CORE_LIBRARY))
 			this.hasCore = available;
 	}
 }
@@ -86,24 +77,28 @@ enum struct SQLCallbackContext
 {
 	int DatabaseGeneration;
 	int Revision;
-	int SessionId;
 	int CallerAccountId;
-	int TargetAccountId;
-	char Query[CVKL_SQL_QUERY_LENGTH];
 }
 
 PlayerInfo g_Players[MAXPLAYERS + 1];
 
-ConVar g_cvarEnable, g_cvarLogMode, g_cvarDebugMask, g_cvarKickLimit, g_cvarSQL, g_cvarSQLConfig;
+ConVar g_cvarEnable, g_cvarKickLimit, g_cvarSQL, g_cvarSQLConfig;
 char g_sTable[] = "callvote_kicklimit";
 bool g_bSQLConnected, g_bSQLTableExists, g_bSQLConnecting, g_bReconcilePending, g_bCoreRemovedCleanup;
 RuntimeState g_Runtime;
 Database g_db;
-StringMap g_hSessionKickCounts, g_hSQLKickCounts, g_hSQLKickExpires, g_hSQLInsertPending;
+enum struct SQLKickState
+{
+	int count;
+	int expiresAt;
+	int pendingInserts;
+}
+
+StringMap g_hSessionKickCounts, g_SQLKickStates;
 ArrayList g_hPassedKickEvents;
 Handle g_hRetryTimer;
-CallVoteLogger g_Log = null;
-SQLDriver g_SQLDriver;
+CallVoteLogger g_Log;
+SourceDB g_SQLDriver;
 char g_sConnectedConfig[64];
 int g_iDatabaseGeneration, g_iMapGeneration, g_iNextRequestId, g_iNextKickRevision;
 
@@ -116,24 +111,9 @@ public Plugin myinfo =
 	url = "https://github.com/lechuga16/callvote_manager"
 };
 
-int CurrentTime()
-{
-	return GetTime();
-}
-
-void AccountIDToKey(int accountId, char[] key, int maxLen)
-{
-	IntToString(accountId, key, maxLen);
-}
-
-void SessionIdToKey(int sessionId, char[] key, int maxLen)
-{
-	IntToString(sessionId, key, maxLen);
-}
-
 bool IsLiveIdentity(int client, int accountId)
 {
-	return client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client)
+	return IsValidClient(client)
 		&& g_Players[client].AccountID == accountId && GetClientAccountID(client) == accountId;
 }
 
@@ -155,7 +135,7 @@ bool FormatTargetSteamID64(int accountId, char[] output, int maxLen)
 	return accountId > 0 && SteamIDTools_AccountIDToSteamID64(accountId, output, maxLen);
 }
 
-bool BuildMySQLKickInsertQuery(int callerAccountId, int targetAccountId, int createdAt, char[] query, int maxLen)
+bool BuildRemoteKickInsertQuery(int callerAccountId, int targetAccountId, int createdAt, char[] query, int maxLen)
 {
 	char callerSteamId64[STEAMID64_EXACT_LENGTH + 1], targetSteamId64[STEAMID64_EXACT_LENGTH + 1];
 	if (callerAccountId <= 0
@@ -164,58 +144,18 @@ bool BuildMySQLKickInsertQuery(int callerAccountId, int targetAccountId, int cre
 	{
 		return false;
 	}
-	Format(query, maxLen, "INSERT INTO `%s` (`caller_account_id`, `caller_steamid64`, `created`, `target_account_id`, `target_steamid64`) VALUES (%d, '%s', %d, %d, '%s')", g_sTable, callerAccountId, callerSteamId64, createdAt, targetAccountId, targetSteamId64);
+	Format(query, maxLen, "INSERT INTO %s (caller_account_id, caller_steamid64, created, target_account_id, target_steamid64) VALUES (%d, '%s', %d, %d, '%s')", g_sTable, callerAccountId, callerSteamId64, createdAt, targetAccountId, targetSteamId64);
 	return true;
-}
-
-void CVKLLogMessage(bool isError, const char[] format, any ...)
-{
-	char message[512];
-	VFormat(message, sizeof(message), format, 3);
-	if (isError)
-		LogError("%s", message);
-	if (g_Log == null)
-		return;
-
-	int mask = CVLogMask_Core;
-	char category[16] = "Core";
-	if (strncmp(message, "[SQL", 4, false) == 0 || strncmp(message, "[Connect", 8, false) == 0 || strncmp(message, "[CheckTable", 11, false) == 0)
-	{
-		mask = CVLogMask_SQL;
-		strcopy(category, sizeof(category), "SQL");
-	}
-	else if (strncmp(message, "[CallVote_", 10, false) == 0)
-	{
-		mask = CVLogMask_Session;
-		strcopy(category, sizeof(category), "Session");
-	}
-	g_Log.Debug(mask, category, "%s", message);
 }
 
 void ResetClientState(int client)
 {
 	g_Players[client].AccountID = 0;
-	g_Players[client].Kick = 0;
 	g_Players[client].LoadState = KickCount_Uninitialized;
 	g_Players[client].RequestId = 0;
 }
 
-int CountRecentLocalKickEvents(int accountId, int now)
-{
-	if (g_hPassedKickEvents == null || accountId <= 0)
-		return 0;
-	int count;
-	PassedKickEvent event;
-	for (int index = 0; index < g_hPassedKickEvents.Length; index++)
-	{
-		g_hPassedKickEvents.GetArray(index, event, sizeof(event));
-		if (event.AccountId == accountId && event.Timestamp > now - CVKL_WINDOW_SECONDS && event.Timestamp <= now)
-			count++;
-	}
-	return count;
-}
-
-int CountSQLOverlayKickEvents(int accountId, int now)
+int CountLocalKickEvents(int accountId, int now, bool sqlOverlay)
 {
 	if (g_hPassedKickEvents == null || accountId <= 0)
 		return 0;
@@ -225,7 +165,7 @@ int CountSQLOverlayKickEvents(int accountId, int now)
 	{
 		g_hPassedKickEvents.GetArray(index, event, sizeof(event));
 		if (event.AccountId == accountId && event.Timestamp > now - CVKL_WINDOW_SECONDS && event.Timestamp <= now
-			&& !StrEqual(event.AbsorbedConfig, g_sConnectedConfig))
+			&& (!sqlOverlay || !StrEqual(event.AbsorbedConfig, g_sConnectedConfig)))
 			count++;
 	}
 	return count;
@@ -256,7 +196,7 @@ int FindLocalEventRevision(int revision)
 	return -1;
 }
 
-void RecordPassedKickVote(int callerAccountId, int targetAccountId, int now, int previousCount)
+void RecordPassedKickVote(int callerAccountId, int targetAccountId, int now)
 {
 	if (callerAccountId <= 0)
 		return;
@@ -269,14 +209,9 @@ void RecordPassedKickVote(int callerAccountId, int targetAccountId, int now, int
 	event.InsertConfig[0] = '\0';
 	event.AbsorbedConfig[0] = '\0';
 	g_hPassedKickEvents.PushArray(event, sizeof(event));
-	UpdateConnectedClientKickCount(callerAccountId, previousCount + 1);
+	MarkConnectedKickCountReady(callerAccountId);
 	if (CanUseKickLimitSQL())
 		InsertKickRecordSQL(event.Revision, callerAccountId, targetAccountId, now);
-}
-
-int GetLocalKickCount(int accountId, int now)
-{
-	return CountRecentLocalKickEvents(accountId, now);
 }
 
 bool CanUseKickLimitSQL()
@@ -289,53 +224,24 @@ bool IsCurrentDatabaseCallback(Database db)
 	return g_db != null && db != null && g_db.IsSameConnection(db);
 }
 
-bool IsSQLKickCountCacheFresh(int accountId, int now)
-{
-	char key[ACCOUNTID_LENGTH];
-	AccountIDToKey(accountId, key, sizeof(key));
-	int expiresAt;
-	return g_hSQLKickExpires != null && g_hSQLKickExpires.GetValue(key, expiresAt) && now < expiresAt;
-}
-
-bool GetSQLKickCount(int accountId, int now, int &count)
-{
-	char key[ACCOUNTID_LENGTH];
-	AccountIDToKey(accountId, key, sizeof(key));
-	int dbCount;
-	if (g_hSQLKickCounts == null || !g_hSQLKickCounts.GetValue(key, dbCount) || !IsSQLKickCountCacheFresh(accountId, now))
-		return false;
-	count = dbCount + CountSQLOverlayKickEvents(accountId, now);
-	return true;
-}
-
-int GetPendingInsertCount(int accountId)
-{
-	char key[ACCOUNTID_LENGTH];
-	AccountIDToKey(accountId, key, sizeof(key));
-	int pending;
-	if (g_hSQLInsertPending != null)
-		g_hSQLInsertPending.GetValue(key, pending);
-	return pending;
-}
-
 void ChangePendingInsertCount(int accountId, int delta)
 {
 	char key[ACCOUNTID_LENGTH];
-	AccountIDToKey(accountId, key, sizeof(key));
-	int pending = GetPendingInsertCount(accountId) + delta;
-	if (pending <= 0)
-		g_hSQLInsertPending.Remove(key);
-	else
-		g_hSQLInsertPending.SetValue(key, pending);
+	IntToString(accountId, key, sizeof(key));
+	SQLKickState state;
+	g_SQLKickStates.GetArray(key, state, sizeof(state));
+	state.pendingInserts += delta;
+	if (delta < 0)
+		state.expiresAt = 0;
+	g_SQLKickStates.SetArray(key, state, sizeof(state));
 }
 
-void UpdateConnectedClientKickCount(int accountId, int kickCount)
+void MarkConnectedKickCountReady(int accountId)
 {
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (!IsLiveIdentity(client, accountId))
 			continue;
-		g_Players[client].Kick = kickCount;
 		if (!g_cvarSQL.BoolValue || CanUseKickLimitSQL())
 			g_Players[client].LoadState = KickCount_Ready;
 	}
@@ -346,7 +252,7 @@ void SetSessionKickCountSnapshot(int sessionId, int kickCount)
 	if (sessionId <= 0 || g_hSessionKickCounts == null)
 		return;
 	char key[16];
-	SessionIdToKey(sessionId, key, sizeof(key));
+	IntToString(sessionId, key, sizeof(key));
 	g_hSessionKickCounts.SetValue(key, kickCount);
 }
 
@@ -355,7 +261,7 @@ bool TryGetSessionKickCountSnapshot(int sessionId, int &kickCount)
 	if (sessionId <= 0 || g_hSessionKickCounts == null)
 		return false;
 	char key[16];
-	SessionIdToKey(sessionId, key, sizeof(key));
+	IntToString(sessionId, key, sizeof(key));
 	return g_hSessionKickCounts.GetValue(key, kickCount);
 }
 
@@ -364,7 +270,7 @@ void ClearSessionKickCountSnapshot(int sessionId)
 	if (sessionId <= 0 || g_hSessionKickCounts == null)
 		return;
 	char key[16];
-	SessionIdToKey(sessionId, key, sizeof(key));
+	IntToString(sessionId, key, sizeof(key));
 	g_hSessionKickCounts.Remove(key);
 }
 
@@ -376,7 +282,7 @@ void ClearSessionSnapshots()
 
 void InitializeClient(int client)
 {
-	if (!g_cvarEnable.BoolValue || client <= 0 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+	if (!g_cvarEnable.BoolValue || !IsValidClient(client))
 	{
 		if (client > 0 && client <= MaxClients)
 			ResetClientState(client);
@@ -387,25 +293,8 @@ void InitializeClient(int client)
 	if (accountId <= 0)
 		return;
 	g_Players[client].AccountID = accountId;
-	if (!g_cvarSQL.BoolValue)
-	{
-		g_Players[client].Kick = GetLocalKickCount(accountId, CurrentTime());
-		g_Players[client].LoadState = KickCount_Ready;
-		return;
-	}
 	int count;
-	if (!CanUseKickLimitSQL())
-	{
-		g_Players[client].LoadState = KickCount_Uninitialized;
-		return;
-	}
-	if (GetSQLKickCount(accountId, CurrentTime(), count))
-	{
-		g_Players[client].Kick = count;
-		g_Players[client].LoadState = KickCount_Ready;
-		return;
-	}
-	RequestKickCountLoad(client, accountId);
+	TryGetKickCount(client, accountId, count);
 }
 
 void ReconcileConnectedClients()
@@ -418,12 +307,23 @@ void ReconcileConnectedClients()
 		return;
 	}
 	for (int client = 1; client <= MaxClients; client++)
-		if (IsClientInGame(client) && !IsFakeClient(client))
+		if (IsValidClient(client))
 			InitializeClient(client);
 }
 
-public void OnGameFrame()
+bool g_KickFrameQueued;
+
+void QueueKickFrame()
 {
+	if (g_KickFrameQueued)
+		return;
+	g_KickFrameQueued = true;
+	RequestFrame(RunKickFrame);
+}
+
+public void RunKickFrame(any data)
+{
+	g_KickFrameQueued = false;
 	if (g_bCoreRemovedCleanup)
 	{
 		g_bCoreRemovedCleanup = false;
@@ -437,6 +337,7 @@ public void OnGameFrame()
 void RequestReconcile()
 {
 	g_bReconcilePending = true;
+	QueueKickFrame();
 }
 
 void InvalidateSQLState(bool closeDatabase)
@@ -455,12 +356,8 @@ void InvalidateSQLState(bool closeDatabase)
 		delete g_db;
 		g_db = null;
 	}
-	if (g_hSQLKickCounts != null)
-		g_hSQLKickCounts.Clear();
-	if (g_hSQLKickExpires != null)
-		g_hSQLKickExpires.Clear();
-	if (g_hSQLInsertPending != null)
-		g_hSQLInsertPending.Clear();
+	if (g_SQLKickStates != null)
+		g_SQLKickStates.Clear();
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (g_Players[client].AccountID > 0)
@@ -485,12 +382,12 @@ void TryConnectSQL()
 	g_cvarSQLConfig.GetString(configName, sizeof(configName));
 	if (!SQL_CheckConfig(configName))
 	{
-		CVKLLogMessage(true, "[ConnectDB] Missing database config '%s'; retry in %.0f seconds", configName, CVKL_RETRY_SECONDS);
+		g_Log.Error(CVLogMask_SQL, "SQL", "[ConnectDB] Missing database config '%s'; retry in %.0f seconds", configName, CVKL_RETRY_SECONDS);
 		ScheduleSQLRetry();
 		return;
 	}
 	g_bSQLConnecting = true;
-	CVKLLogMessage(false, "[ConnectDB] Connecting to database config '%s'", configName);
+	g_Log.Debug(CVLogMask_SQL, "SQL", "[ConnectDB] Connecting to database config '%s'", configName);
 	Database.Connect(ConnectCallback, configName, g_iDatabaseGeneration);
 }
 
@@ -514,10 +411,10 @@ void OnConfigsExecuted_SQL()
 
 void CreateSQLiteSchema()
 {
-	if (g_db == null || g_SQLDriver != SQL_SQLite)
+	if (g_db == null || g_SQLDriver != SourceDB_SQLite)
 		return;
 	char query[512];
-	g_db.Format(query, sizeof(query), "CREATE TABLE IF NOT EXISTS `%s` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `caller_account_id` INTEGER NOT NULL DEFAULT 0, `created` INTEGER NOT NULL DEFAULT 0, `target_account_id` INTEGER NOT NULL DEFAULT 0)", g_sTable);
+	g_db.Format(query, sizeof(query), "CREATE TABLE IF NOT EXISTS %s (id INTEGER PRIMARY KEY AUTOINCREMENT, caller_account_id INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT 0, target_account_id INTEGER NOT NULL DEFAULT 0)", g_sTable);
 	g_db.Query(SQLiteTableCreatedCallback, query, g_iDatabaseGeneration);
 }
 
@@ -527,13 +424,13 @@ public void SQLiteTableCreatedCallback(Database db, DBResultSet results, const c
 		return;
 	if (results == null)
 	{
-		CVKLLogMessage(true, "[SQLSQLiteSchema] Table creation failed: %s", error);
+		g_Log.Error(CVLogMask_SQL, "SQL", "[SQLSQLiteSchema] Table creation failed: %s", error);
 		InvalidateSQLState(true);
 		ScheduleSQLRetry();
 		return;
 	}
 	char query[512];
-	g_db.Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS `idx_callvote_kicklimit_caller_created` ON `%s` (`caller_account_id`, `created`)", g_sTable);
+	g_db.Format(query, sizeof(query), "CREATE INDEX IF NOT EXISTS idx_callvote_kicklimit_caller_created ON %s (caller_account_id, created)", g_sTable);
 	g_db.Query(SQLiteIndexCreatedCallback, query, generation);
 }
 
@@ -543,7 +440,7 @@ public void SQLiteIndexCreatedCallback(Database db, DBResultSet results, const c
 		return;
 	if (results == null)
 	{
-		CVKLLogMessage(true, "[SQLSQLiteSchema] Index creation failed: %s", error);
+		g_Log.Error(CVLogMask_SQL, "SQL", "[SQLSQLiteSchema] Index creation failed: %s", error);
 		InvalidateSQLState(true);
 		ScheduleSQLRetry();
 		return;
@@ -556,10 +453,8 @@ void CheckTableExists()
 	if (!g_bSQLConnected || g_db == null)
 		return;
 	char query[256];
-	if (g_SQLDriver == SQL_MySQL)
-		g_db.Format(query, sizeof(query), "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '%s' LIMIT 1", g_sTable);
-	else
-		g_db.Format(query, sizeof(query), "SELECT 1 FROM sqlite_master WHERE type='table' AND name='%s' LIMIT 1", g_sTable);
+	FormatEx(query, sizeof(query), "SELECT caller_account_id, created, target_account_id%s FROM %s LIMIT 0",
+		g_SQLDriver == SourceDB_SQLite ? "" : ", caller_steamid64, target_steamid64", g_sTable);
 	g_db.Query(CheckTableCallback, query, g_iDatabaseGeneration);
 }
 
@@ -567,17 +462,10 @@ public void CheckTableCallback(Database db, DBResultSet results, const char[] er
 {
 	if (generation != g_iDatabaseGeneration || !IsCurrentDatabaseCallback(db))
 		return;
-	if (results == null)
-	{
-		CVKLLogMessage(true, "[CheckTable] Failed to inspect table: %s", error);
-		InvalidateSQLState(true);
-		ScheduleSQLRetry();
-		return;
-	}
-	g_bSQLTableExists = results.FetchRow();
+	g_bSQLTableExists = results != null;
 	if (!g_bSQLTableExists)
 	{
-		CVKLLogMessage(true, "[CheckTable] Table '%s' is missing; SQL mode remains fail-closed", g_sTable);
+		g_Log.Error(CVLogMask_SQL, "SQL", "[CheckTable] Cannot use %s: %s", g_sTable, error);
 		InvalidateSQLState(true);
 		ScheduleSQLRetry();
 		return;
@@ -596,38 +484,22 @@ public void ConnectCallback(Database database, const char[] error, any generatio
 	g_bSQLConnecting = false;
 	if (database == null)
 	{
-		CVKLLogMessage(true, "[ConnectCallback] Connection failed: %s", error);
+		g_Log.Error(CVLogMask_SQL, "SQL", "[ConnectCallback] Connection failed: %s", error);
 		ScheduleSQLRetry();
 		return;
 	}
 	g_db = database;
 	g_cvarSQLConfig.GetString(g_sConnectedConfig, sizeof(g_sConnectedConfig));
-	DBDriver driver = database.Driver;
-	if (driver == null)
+	g_SQLDriver = CallVoteDatabaseDriver(database);
+	if (g_SQLDriver == SourceDB_Unknown)
 	{
-		CVKLLogMessage(true, "[ConnectCallback] Could not resolve database driver");
-		InvalidateSQLState(true);
-		ScheduleSQLRetry();
-		return;
-	}
-	char driverName[64];
-	driver.GetIdentifier(driverName, sizeof(driverName));
-	if (StrEqual(driverName, "mysql", false))
-	{
-		g_SQLDriver = SQL_MySQL;
-		database.SetCharset("utf8");
-	}
-	else if (StrEqual(driverName, "sqlite", false))
-		g_SQLDriver = SQL_SQLite;
-	else
-	{
-		CVKLLogMessage(true, "[ConnectCallback] Unsupported database driver '%s'", driverName);
+		g_Log.Error(CVLogMask_SQL, "SQL", "[ConnectCallback] Unsupported database driver");
 		InvalidateSQLState(true);
 		ScheduleSQLRetry();
 		return;
 	}
 	g_bSQLConnected = true;
-	if (g_SQLDriver == SQL_SQLite)
+	if (g_SQLDriver == SourceDB_SQLite)
 		CreateSQLiteSchema();
 	else
 		CheckTableExists();
@@ -635,31 +507,11 @@ public void ConnectCallback(Database database, const char[] error, any generatio
 
 void RequestKickCountLoad(int client, int accountId)
 {
-	if (!CanUseKickLimitSQL() || !IsLiveIdentity(client, accountId))
-		return;
-	if (GetPendingInsertCount(accountId) > 0)
-	{
-		g_Players[client].LoadState = KickCount_Pending;
-		return;
-	}
-	if (g_Players[client].LoadState == KickCount_Pending)
-		return;
-	int now = CurrentTime();
-	if (IsSQLKickCountCacheFresh(accountId, now))
-	{
-		int currentCount;
-		if (GetSQLKickCount(accountId, now, currentCount))
-		{
-			g_Players[client].Kick = currentCount;
-			g_Players[client].LoadState = KickCount_Ready;
-			return;
-		}
-	}
 	char query[384];
-	if (g_SQLDriver == SQL_MySQL)
-		g_db.Format(query, sizeof(query), "SELECT COUNT(*), COALESCE(MIN(`created`), 0) FROM `%s` WHERE `created` > UNIX_TIMESTAMP() - %d AND `caller_account_id` = %d", g_sTable, CVKL_WINDOW_SECONDS, accountId);
-	else
-		g_db.Format(query, sizeof(query), "SELECT COUNT(*), COALESCE(MIN(`created`), 0) FROM `%s` WHERE `created` > CAST(strftime('%%s','now') AS INTEGER) - %d AND `caller_account_id` = %d", g_sTable, CVKL_WINDOW_SECONDS, accountId);
+	// Use the same clock as the saved event and the in-memory 24-hour window.
+	FormatEx(query, sizeof(query),
+		"SELECT COUNT(*), COALESCE(MIN(created), 0) FROM %s WHERE created > %d AND caller_account_id = %d",
+		g_sTable, GetTime() - CVKL_WINDOW_SECONDS, accountId);
 	KickCountRequestContext context;
 	context.UserId = GetClientUserId(client);
 	context.AccountId = accountId;
@@ -700,8 +552,10 @@ KickCountRequestContext ReadKickCountRequestDataPack(DataPack pack)
 void StoreSQLKickCount(int accountId, int dbCount, int oldestTimestamp, int now)
 {
 	char key[ACCOUNTID_LENGTH];
-	AccountIDToKey(accountId, key, sizeof(key));
-	g_hSQLKickCounts.SetValue(key, dbCount);
+	IntToString(accountId, key, sizeof(key));
+	SQLKickState state;
+	g_SQLKickStates.GetArray(key, state, sizeof(state));
+	state.count = dbCount;
 	int expiresAt = now + CVKL_CACHE_MAX_SECONDS;
 	if (dbCount > 0 && oldestTimestamp > 0)
 	{
@@ -709,7 +563,8 @@ void StoreSQLKickCount(int accountId, int dbCount, int oldestTimestamp, int now)
 		if (oldestExpiry < expiresAt)
 			expiresAt = oldestExpiry;
 	}
-	g_hSQLKickExpires.SetValue(key, expiresAt);
+	state.expiresAt = expiresAt;
+	g_SQLKickStates.SetArray(key, state, sizeof(state));
 }
 
 void RemoveConfirmedEventsThrough(int accountId, int revision)
@@ -727,29 +582,25 @@ void RemoveConfirmedEventsThrough(int accountId, int revision)
 	}
 }
 
-bool ApplyKickCountQueryResult(int accountId, int queryRevision, int dbCount, int oldestTimestamp, int now, int &effectiveCount)
+bool ApplyKickCountQueryResult(int accountId, int queryRevision, int dbCount, int oldestTimestamp, int now)
 {
 	if (queryRevision != g_iNextKickRevision || accountId <= 0 || dbCount < 0)
 		return false;
 	StoreSQLKickCount(accountId, dbCount, oldestTimestamp, now);
 	RemoveConfirmedEventsThrough(accountId, queryRevision);
-	effectiveCount = dbCount + CountSQLOverlayKickEvents(accountId, now);
 	return true;
 }
 
-bool ApplyKickCountInsertResult(int revision, bool succeeded)
+void ConfirmKickInsert(int revision)
 {
 	int index = FindLocalEventRevision(revision);
 	if (index < 0)
-		return false;
-	if (!succeeded)
-		return true;
+		return;
 	PassedKickEvent event;
 	g_hPassedKickEvents.GetArray(index, event, sizeof(event));
 	event.InsertConfirmed = true;
 	g_cvarSQLConfig.GetString(event.InsertConfig, sizeof(event.InsertConfig));
 	g_hPassedKickEvents.SetArray(index, event, sizeof(event));
-	return true;
 }
 
 public void GetKickCountCallback(Database db, DBResultSet results, const char[] error, any data)
@@ -767,22 +618,21 @@ public void GetKickCountCallback(Database db, DBResultSet results, const char[] 
 	if (results == null || !results.FetchRow())
 	{
 		g_Players[client].LoadState = KickCount_Uninitialized;
-		CVKLLogMessage(true, "[GetKickCountCallback] Query failed for AID %d: %s", context.AccountId, error);
+		g_Log.Error(CVLogMask_Core, "Core", "[GetKickCountCallback] Query failed for AID %d: %s", context.AccountId, error);
 		InvalidateSQLState(true);
 		ScheduleSQLRetry();
 		return;
 	}
 	int dbCount = results.FetchInt(0);
 	int oldestTimestamp = results.FetchInt(1);
-	int now = CurrentTime();
-	int effective;
-	if (!ApplyKickCountQueryResult(context.AccountId, context.QueryRevision, dbCount, oldestTimestamp, now, effective))
+	int now = GetTime();
+	if (!ApplyKickCountQueryResult(context.AccountId, context.QueryRevision, dbCount, oldestTimestamp, now))
 	{
 		g_Players[client].LoadState = KickCount_Uninitialized;
-		RequestKickCountLoad(client, context.AccountId);
+		int count;
+		TryGetKickCount(client, context.AccountId, count);
 		return;
 	}
-	g_Players[client].Kick = effective;
 	g_Players[client].LoadState = KickCount_Ready;
 }
 
@@ -791,10 +641,7 @@ DataPack CreateInsertContextDataPack(SQLCallbackContext context)
 	DataPack pack = new DataPack();
 	pack.WriteCell(context.DatabaseGeneration);
 	pack.WriteCell(context.Revision);
-	pack.WriteCell(context.SessionId);
 	pack.WriteCell(context.CallerAccountId);
-	pack.WriteCell(context.TargetAccountId);
-	pack.WriteString(context.Query);
 	return pack;
 }
 
@@ -804,10 +651,7 @@ SQLCallbackContext ReadInsertContextDataPack(DataPack pack)
 	pack.Reset();
 	context.DatabaseGeneration = pack.ReadCell();
 	context.Revision = pack.ReadCell();
-	context.SessionId = pack.ReadCell();
 	context.CallerAccountId = pack.ReadCell();
-	context.TargetAccountId = pack.ReadCell();
-	pack.ReadString(context.Query, sizeof(context.Query));
 	return context;
 }
 
@@ -816,22 +660,20 @@ void InsertKickRecordSQL(int revision, int callerAccountId, int targetAccountId,
 	if (!CanUseKickLimitSQL())
 		return;
 	char query[CVKL_SQL_QUERY_LENGTH];
-	if (g_SQLDriver == SQL_MySQL)
+	if (g_SQLDriver != SourceDB_SQLite)
 	{
-		if (!BuildMySQLKickInsertQuery(callerAccountId, targetAccountId, createdAt, query, sizeof(query)))
+		if (!BuildRemoteKickInsertQuery(callerAccountId, targetAccountId, createdAt, query, sizeof(query)))
 		{
-			CVKLLogMessage(true, "[InsertKickRecordSQL] Failed to convert captured caller/target AccountIDs (revision %d)", revision);
+			g_Log.Error(CVLogMask_Core, "Core", "[InsertKickRecordSQL] Failed to convert captured caller/target AccountIDs (revision %d)", revision);
 			return;
 		}
 	}
 	else
-		g_db.Format(query, sizeof(query), "INSERT INTO `%s` (`caller_account_id`, `created`, `target_account_id`) VALUES (%d, %d, %d)", g_sTable, callerAccountId, createdAt, targetAccountId);
+		g_db.Format(query, sizeof(query), "INSERT INTO %s (caller_account_id, created, target_account_id) VALUES (%d, %d, %d)", g_sTable, callerAccountId, createdAt, targetAccountId);
 	SQLCallbackContext context;
 	context.DatabaseGeneration = g_iDatabaseGeneration;
 	context.Revision = revision;
 	context.CallerAccountId = callerAccountId;
-	context.TargetAccountId = targetAccountId;
-	strcopy(context.Query, sizeof(context.Query), query);
 	ChangePendingInsertCount(callerAccountId, 1);
 	g_db.Query(SQLInsertCallback, query, CreateInsertContextDataPack(context));
 }
@@ -847,35 +689,18 @@ public void SQLInsertCallback(Database db, DBResultSet results, const char[] err
 	ChangePendingInsertCount(context.CallerAccountId, -1);
 	if (results == null)
 	{
-		CVKLLogMessage(true, "[SQLInsertCallback] INSERT failed for revision %d (no automatic retry): %s", context.Revision, error);
-		ApplyKickCountInsertResult(context.Revision, false);
-		ResetConnectedAccountLoadState(context.CallerAccountId);
-		ForceRefreshConnectedAccount(context.CallerAccountId);
-		return;
+		g_Log.Error(CVLogMask_SQL, "SQL", "[SQLInsertCallback] INSERT failed for revision %d (no automatic retry): %s", context.Revision, error);
 	}
-	ApplyKickCountInsertResult(context.Revision, true);
-	ResetConnectedAccountLoadState(context.CallerAccountId);
-	ForceRefreshConnectedAccount(context.CallerAccountId);
-}
-
-void ResetConnectedAccountLoadState(int accountId)
-{
-	int client = FindLiveClientByAccountID(accountId);
+	else
+		ConfirmKickInsert(context.Revision);
+	int client = FindLiveClientByAccountID(context.CallerAccountId);
 	if (client > 0)
 	{
 		g_Players[client].LoadState = KickCount_Uninitialized;
 		g_Players[client].RequestId = 0;
+		int count;
+		TryGetKickCount(client, context.CallerAccountId, count);
 	}
-}
-
-void ForceRefreshConnectedAccount(int accountId)
-{
-	char key[ACCOUNTID_LENGTH];
-	AccountIDToKey(accountId, key, sizeof(key));
-	g_hSQLKickExpires.Remove(key);
-	int client = FindLiveClientByAccountID(accountId);
-	if (client > 0)
-		RequestKickCountLoad(client, accountId);
 }
 
 int FindLiveClientByAccountID(int accountId)
@@ -888,14 +713,22 @@ int FindLiveClientByAccountID(int accountId)
 
 public void OnPluginStart()
 {
-	LoadTranslation("callvote_kicklimit.phrases");
-	LoadTranslation("callvote_common.phrases");
-	LoadTranslation("common.phrases");
+	static const char translations[][] = { "callvote_kicklimit.phrases", "callvote_common.phrases", "common.phrases" };
+	char path[PLATFORM_MAX_PATH];
+	for (int i = 0; i < sizeof(translations); i++)
+	{
+		BuildPath(Path_SM, path, sizeof(path), "translations/%s.txt", translations[i]);
+		if (!FileExists(path))
+			SetFailState("Missing translation file %s.txt", translations[i]);
+
+		LoadTranslations(translations[i]);
+	}
+
 	HookEvent("player_team", Event_PlayerTeam);
 	g_cvarEnable = CreateConVar("sm_cvkl_enable", "1", "Enable plugin", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	g_cvarLogMode = CallVoteEnsureLogModeConVar();
-	g_cvarDebugMask = CreateConVar("sm_cvkl_debug_mask", "0", "Debug mask for callvote_kicklimit. Core=1 SQL=2 Cache=4 Commands=8 Identity=16 Forwards=32 Session=64 Localization=128 All=255.", FCVAR_NONE, true, 0.0, true, 255.0);
-	g_Log = new CallVoteLogger(CVKL_LOG_TAG, CVKL_LOG_FILE, g_cvarLogMode, g_cvarDebugMask);
+	ConVar logMode = CreateConVar("sm_cv_log_mode", "0", "CallVote suite log mode. 0=off, 1=normal, 2=debug.", FCVAR_NONE, true, 0.0, true, 2.0);
+	ConVar debugMask = CreateConVar("sm_cvkl_debug_mask", "0", "Debug mask for callvote_kicklimit. Core=1 SQL=2 All=255.", FCVAR_NONE, true, 0.0, true, 255.0);
+	g_Log.Init("CVKL", "callvote_kicklimit.log", logMode, debugMask);
 	g_cvarKickLimit = CreateConVar("sm_cvkl_kicklimit", "1", "Kick limit", FCVAR_NOTIFY, true, 0.0);
 	g_cvarSQL = CreateConVar("sm_cvkl_sql", "0", "Enables kick counter registration to the database, if disabled it uses local memory.", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 	g_cvarSQLConfig = CreateConVar("sm_cvkl_sql_config", "callvote", "Database config name from databases.cfg for callvote_kicklimit", FCVAR_NONE);
@@ -905,11 +738,9 @@ public void OnPluginStart()
 	RegAdminCmd("sm_cvkl_show", Command_KickShow, ADMFLAG_KICK, "Shows in-memory kick records for connected players");
 	RegConsoleCmd("sm_cvkl_count", Command_KickCount, "Shows the current kick count for a player");
 	g_hSessionKickCounts = new StringMap();
-	g_hSQLKickCounts = new StringMap();
-	g_hSQLKickExpires = new StringMap();
-	g_hSQLInsertPending = new StringMap();
+	g_SQLKickStates = new StringMap();
 	g_hPassedKickEvents = new ArrayList(sizeof(PassedKickEvent));
-	CallVoteAutoExecConfig(true, "callvote_kicklimit");
+	AutoExecConfig(false, "callvote_kicklimit");
 	if (g_Runtime.lateLoad)
 		RequestReconcile();
 }
@@ -944,25 +775,25 @@ public void OnAllPluginsLoaded()
 
 public void OnLibraryRemoved(const char[] name)
 {
-	if (StrEqual(name, L4D2VOTES_LIBRARY))
+	if (StrEqual(name, CALLVOTE_CORE_LIBRARY))
 	{
 		g_Runtime.SetLibraryAvailability(name, false);
 		g_bCoreRemovedCleanup = true;
+		QueueKickFrame();
 	}
 }
 
 public void OnLibraryAdded(const char[] name)
 {
-	if (StrEqual(name, L4D2VOTES_LIBRARY))
+	if (StrEqual(name, CALLVOTE_CORE_LIBRARY))
 	{
 		g_Runtime.SetLibraryAvailability(name, true);
-		g_bReconcilePending = true;
+		RequestReconcile();
 	}
 }
 
 public void OnConfigsExecuted()
 {
-	EnsureCallVoteDebugLogFolderForMode(g_cvarLogMode);
 	OnConfigsExecuted_SQL();
 	RequestReconcile();
 }
@@ -988,8 +819,6 @@ public void OnPluginEnd()
 		delete g_hRetryTimer;
 	if (g_db != null)
 		delete g_db;
-	if (g_Log != null)
-		delete g_Log;
 }
 
 public void OnClientPostAdminCheck(int client)
@@ -1094,36 +923,32 @@ Action Command_KickShow(int client, int args)
 	return Plugin_Handled;
 }
 
-public Action L4D2Votes_OnRequest_Pre(int sessionId)
+public Action CallVoteCore_OnRequest_Pre(int sessionId)
 {
 	if (!g_cvarEnable.BoolValue)
 		return Plugin_Continue;
 
-	int client, callerAccountId, target, targetAccountId, engineReason;
-	TypeVotes voteType;
-	char argument[128];
-	if (!L4D2Votes_GetRequest(sessionId, client, callerAccountId, voteType, target, targetAccountId,
-		argument, sizeof(argument), engineReason) || voteType != Kick)
+	CallVoteCoreRequest request;
+	if (!CallVoteCore_GetRequest(sessionId, request) || request.type != Kick)
 		return Plugin_Continue;
 	int count;
-	if (!TryGetKickCount(client, callerAccountId, count))
+	if (!TryGetKickCount(request.caller, request.callerAccountId, count))
 	{
-		if (IsLiveIdentity(client, callerAccountId))
-			CPrintToChat(client, "%t %t", "Tag", IsKickCountLoadPending(client, callerAccountId) ? "KickDataPending" : "KickDataUnavailable");
+		if (IsLiveIdentity(request.caller, request.callerAccountId))
+			CPrintToChat(request.caller, "%t %t", "Tag", IsKickCountLoadPending(request.caller, request.callerAccountId) ? "KickDataPending" : "KickDataUnavailable");
 		return Plugin_Handled;
 	}
-	if (IsLiveIdentity(client, callerAccountId))
-		CVKLLogMessage(false, "[L4D2Votes_OnRequest_Pre] Request:%d CallerAID:%d TargetAID:%d Kicks:%d/%d Arg:%s", sessionId, callerAccountId, targetAccountId, count, g_cvarKickLimit.IntValue, argument);
+	if (IsLiveIdentity(request.caller, request.callerAccountId))
+		g_Log.Debug(CVLogMask_Core, "Core", "[CallVoteCore_OnRequest_Pre] Request:%d CallerAID:%d TargetAID:%d Kicks:%d/%d Arg:%s", sessionId, request.callerAccountId, request.targetAccountId, count, g_cvarKickLimit.IntValue, request.argument);
 	SetSessionKickCountSnapshot(sessionId, count);
 	if (g_cvarKickLimit.IntValue <= count)
 	{
-		if (IsLiveIdentity(client, callerAccountId))
+		if (IsLiveIdentity(request.caller, request.callerAccountId))
 		{
 			char buffer[128];
 			Format(buffer, sizeof(buffer), "%t", "KickReached", count, g_cvarKickLimit.IntValue);
-			CPrintToChat(client, "%t %s", "Tag", buffer);
-			if (g_Log != null)
-				g_Log.Normal("KickBlocked", "Blocked kick vote from AID %d to AID %d (%d/%d)", callerAccountId, targetAccountId, count, g_cvarKickLimit.IntValue);
+			CPrintToChat(request.caller, "%t %s", "Tag", buffer);
+			g_Log.Normal("KickBlocked", "Blocked kick vote from AID %d to AID %d (%d/%d)", request.callerAccountId, request.targetAccountId, count, g_cvarKickLimit.IntValue);
 		}
 		return Plugin_Handled;
 	}
@@ -1132,31 +957,33 @@ public Action L4D2Votes_OnRequest_Pre(int sessionId)
 
 bool TryGetKickCount(int client, int accountId, int &count)
 {
-	if (!g_cvarSQL.BoolValue)
-	{
-		if (!IsLiveIdentity(client, accountId))
-			return false;
-		count = GetLocalKickCount(accountId, CurrentTime());
-		g_Players[client].Kick = count;
-		g_Players[client].LoadState = KickCount_Ready;
-		return true;
-	}
-	if (!CanUseKickLimitSQL())
-		return false;
 	if (!IsLiveIdentity(client, accountId))
 		return false;
-	if (IsSQLKickCountCacheFresh(accountId, CurrentTime()))
+
+	int now = GetTime();
+	if (!g_cvarSQL.BoolValue)
+		count = CountLocalKickEvents(accountId, now, false);
+	else
 	{
-		if (!GetSQLKickCount(accountId, CurrentTime(), count))
+		if (!CanUseKickLimitSQL())
 			return false;
-		g_Players[client].Kick = count;
-		g_Players[client].LoadState = KickCount_Ready;
-		return true;
+
+		char key[ACCOUNTID_LENGTH];
+		IntToString(accountId, key, sizeof(key));
+		SQLKickState state;
+		g_SQLKickStates.GetArray(key, state, sizeof(state));
+		if (now >= state.expiresAt)
+		{
+			if (state.pendingInserts > 0)
+				g_Players[client].LoadState = KickCount_Pending;
+			else if (g_Players[client].LoadState != KickCount_Pending)
+				RequestKickCountLoad(client, accountId);
+			return false;
+		}
+		count = state.count + CountLocalKickEvents(accountId, now, true);
 	}
-	if (g_Players[client].LoadState == KickCount_Pending)
-		return false;
-	RequestKickCountLoad(client, accountId);
-	return false;
+	g_Players[client].LoadState = KickCount_Ready;
+	return true;
 }
 
 bool IsKickCountLoadPending(int client, int accountId)
@@ -1164,49 +991,45 @@ bool IsKickCountLoadPending(int client, int accountId)
 	return client > 0 && client <= MaxClients && g_Players[client].AccountID == accountId && g_Players[client].LoadState == KickCount_Pending;
 }
 
-public void L4D2Votes_OnEnded_Post(int voteId, L4D2VoteResult result, int yesCount, int noCount, int potentialVotes)
+public void CallVoteCore_OnEnded_Post(int voteId, CallVoteCoreResult result, int yesCount, int noCount, int potentialVotes)
 {
 	if (!g_cvarEnable.BoolValue || !g_Runtime.hasCore)
 		return;
-	int sessionId, callerClient, callerAccountId, targetClient, targetAccountId, team;
-	TypeVotes voteType;
-	char argument[64];
-	if (!L4D2Votes_GetVote(voteId, sessionId, callerClient, callerAccountId, voteType, targetClient, targetAccountId,
-		argument, sizeof(argument), team) || voteType != Kick || sessionId == 0)
+	CallVoteCoreInfo vote;
+	if (!CallVoteCore_GetVote(voteId, vote) || vote.type != Kick || vote.requestId == 0)
 		return;
-	if (result != L4D2Vote_Passed)
+	if (result != CallVoteCore_Passed)
 	{
-		ClearSessionKickCountSnapshot(sessionId);
+		ClearSessionKickCountSnapshot(vote.requestId);
 		return;
 	}
 	int previousCount;
-	if (!TryGetSessionKickCountSnapshot(sessionId, previousCount))
+	if (!TryGetSessionKickCountSnapshot(vote.requestId, previousCount))
 	{
-		ClearSessionKickCountSnapshot(sessionId);
+		ClearSessionKickCountSnapshot(vote.requestId);
 		return;
 	}
-	int now = CurrentTime();
-	RecordPassedKickVote(callerAccountId, targetAccountId, now, previousCount);
+	int now = GetTime();
+	RecordPassedKickVote(vote.callerAccountId, vote.targetAccountId, now);
 	int count = previousCount + 1;
 	char callerSteamId2[MAX_AUTHID_LENGTH], targetSteamId2[MAX_AUTHID_LENGTH];
-	FormatAccountIDAsSteamID2(callerAccountId, callerSteamId2, sizeof(callerSteamId2));
-	FormatAccountIDAsSteamID2(targetAccountId, targetSteamId2, sizeof(targetSteamId2));
-	CVKLLogMessage(false, "[L4D2Votes_OnEnded_Post] Passed request %d from %s to %s (%d/%d)", sessionId, callerSteamId2, targetSteamId2, count, g_cvarKickLimit.IntValue);
-	if (g_Log != null)
-		g_Log.Normal("Kick", "Kick vote passed from %s to %s (%d/%d)", callerSteamId2, targetSteamId2, count, g_cvarKickLimit.IntValue);
-	if (IsLiveIdentity(callerClient, callerAccountId))
+	FormatAccountIDAsSteamID2(vote.callerAccountId, callerSteamId2, sizeof(callerSteamId2));
+	FormatAccountIDAsSteamID2(vote.targetAccountId, targetSteamId2, sizeof(targetSteamId2));
+	g_Log.Debug(CVLogMask_Core, "Core", "[CallVoteCore_OnEnded_Post] Passed request %d from %s to %s (%d/%d)", vote.requestId, callerSteamId2, targetSteamId2, count, g_cvarKickLimit.IntValue);
+	g_Log.Normal("Kick", "Kick vote passed from %s to %s (%d/%d)", callerSteamId2, targetSteamId2, count, g_cvarKickLimit.IntValue);
+	if (IsLiveIdentity(vote.caller, vote.callerAccountId))
 	{
 		DataPack timerData = new DataPack();
-		timerData.WriteCell(GetClientUserId(callerClient));
-		timerData.WriteCell(callerAccountId);
+		timerData.WriteCell(GetClientUserId(vote.caller));
+		timerData.WriteCell(vote.callerAccountId);
 		CreateTimer(1.0, Timer_KickLimit, timerData, TIMER_FLAG_NO_MAPCHANGE | TIMER_DATA_HNDL_CLOSE);
 	}
-	ClearSessionKickCountSnapshot(sessionId);
+	ClearSessionKickCountSnapshot(vote.requestId);
 }
 
-public void L4D2Votes_OnRequest_Post(int sessionId, L4D2VoteRequestResult result, int voteId)
+public void CallVoteCore_OnRequest_Post(int sessionId, CallVoteCoreRequestResult result, int voteId)
 {
-	if (result != L4D2VoteRequest_Accepted)
+	if (result != CallVoteCoreRequest_Accepted)
 		ClearSessionKickCountSnapshot(sessionId);
 }
 

@@ -17,9 +17,9 @@ bundle publico. No agrega historial al core ni depende de una base SQL.
   F1/F2 puede enviar `Vote Yes/No` sin votacion: si el controlador esta inactivo
   se registra una sola linea con `attempt_only=1 engine_vote_active=0`, sin
   capturas diferidas. -1 significa que no se pudo consultar el controlador.
-  Solo `L4D2Votes_OnBallot_Post` representa un voto observado por el core.
-- Forwards: `L4D2Votes_OnRequest_Pre`, `L4D2Votes_OnRequest_Post`,
-  `L4D2Votes_OnStarted_Post`, `L4D2Votes_OnBallot_Post` y `L4D2Votes_OnEnded_Post`.
+  Solo `CallVoteCore_OnBallot_Post` representa un voto observado por el core.
+- Forwards: `CallVoteCore_OnRequest_Pre`, `CallVoteCore_OnRequest_Post`,
+  `CallVoteCore_OnStarted_Post`, `CallVoteCore_OnBallot_Post` y `CallVoteCore_OnEnded_Post`.
 - Estado de `vote_controller`: indice activo, votos si/no, votos potenciales y
   equipo habilitado, con origen `send` o `data` de cada propiedad.
 - ConVars del motor y controles de los plugins de votacion, solo lectura.
@@ -38,11 +38,11 @@ vacios y cero se conservan. `vote_ended` no se interpreta automaticamente como
 aprobado o rechazado. `core_result` refleja la interpretacion del core, que debe
 contrastarse con las señales del motor.
 
-`L4D2Votes_OnBallot_Post` registra la decision y `voter_accountid` capturado por el
+`CallVoteCore_OnBallot_Post` registra la decision y `voter_accountid` capturado por el
 core, además de datos del cliente cuando su identidad conectada sigue
 coincidiendo. Un client 0 o un slot reutilizado no reemplaza el AccountID observado. Para verificar el contrato, comprobar que cada sesion tenga un
-solo `L4D2Votes_OnStarted_Post` antes del primer `L4D2Votes_OnBallot_Post` y un solo
-`L4D2Votes_OnEnded_Post` con el resultado y conteos observados.
+solo `CallVoteCore_OnStarted_Post` antes del primer `CallVoteCore_OnBallot_Post` y un solo
+`CallVoteCore_OnEnded_Post` con el resultado y conteos observados.
 
 `VoteRegistered` registra la decision y la identidad de cada destinatario:
 client, userid, AccountID y SteamID64 cuando estan disponibles. Los indices
@@ -124,7 +124,7 @@ sm_cvt_snapshot
 Los selectores `sm_cvt_vote*`, `sm_cvt_callvotefailed` y `sm_cvt_forward*`
 permiten apagar señales concretas. Los valores guardados de una instalacion
 anterior pueden diferir de los defaults. `sm_cvt_status` muestra el destino del
-archivo: `addons/sourcemod/logs/callvote/callvote_testing.log`.
+archivo: `addons/sourcemod/logs/callvote_testing.log`.
 
 La descarga del tester registra `session=-1` para no invocar un native cuyo
 core pueda estar pausado durante el cambio de configuracion.
@@ -149,7 +149,7 @@ necesita modificar `sm_cv_log_mode`.
 
 Conservar la secuencia completa de cada caso, version del servidor, modo y lista
 de plugins cargados. Comparar votos individuales con `vote_changed` y comparar
-`L4D2Votes_OnEnded_Post` con `VotePass/Fail`. No fabricar abstenciones, votos automaticos ni
+`CallVoteCore_OnEnded_Post` con `VotePass/Fail`. No fabricar abstenciones, votos automaticos ni
 resultados cuando no existe evidencia suficiente.
 
 ## Comprobaciones de intervencion y SQL
@@ -160,7 +160,7 @@ veto detenga la evaluación. Una solicitud vetada tiene un
 `OnRequest_Post(BlockedByPlugin)` con `vote_id=0`. Repite dos solicitudes en
 el mismo frame para comprobar que el motivo propio siga asociado a su ID.
 
-El satelite SQL debe probarse con una base aislada: creacion asincrona de tabla e
+`callvote_log` debe probarse con una base aislada: creacion asincrona de tabla e
 indices, una fila por inicio confirmado, flags apagados, identidad congelada,
 descarte de callbacks de conexiones anteriores, estadisticas, limpieza por
 fecha y vaciado con confirmacion. Una prueba de modulos con datos sinteticos no

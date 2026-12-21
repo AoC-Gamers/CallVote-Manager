@@ -52,12 +52,7 @@ void RegisterNatives()
 
 static bool CVB_TryLoadActiveRestrictionInfoForClient(int client, PlayerRestrictionInfo restrictionInfo)
 {
-	restrictionInfo.Reset(GetClientAccountID(client));
-
-	CVBLookupStatus status = CVB_LoadRestrictionInfo(restrictionInfo, false);
-	SetClientLoadState(client, restrictionInfo.AccountId,
-		status == CVBLookup_Error ? ClientBanLoad_Uninitialized : ClientBanLoad_Ready);
-	return status == CVBLookup_Found && restrictionInfo.IsBanned();
+	return CVB_LoadRestrictionInfo(client, GetClientAccountID(client), restrictionInfo) == CVBLookup_Found;
 }
 
 public int Native_HasActiveRestriction(Handle plugin, int numParams)
@@ -70,8 +65,10 @@ public int Native_HasActiveRestriction(Handle plugin, int numParams)
 	}
 
 	PlayerRestrictionInfo restrictionInfo;
-	restrictionInfo.Reset(GetClientAccountID(client));
-	return HasActiveRestriction(client, restrictionInfo);
+	CVBLookupStatus status = CVB_LoadRestrictionInfo(client, GetClientAccountID(client), restrictionInfo);
+	if (numParams >= 2)
+		SetNativeCellRef(2, status == CVBLookup_Found ? restrictionInfo.RestrictionMask : 0);
+	return status != CVBLookup_NotFound;
 }
 
 public int Native_GetPlayerRestrictionMask(Handle plugin, int numParams)
@@ -124,9 +121,7 @@ public int Native_RestrictPlayer(Handle plugin, int numParams)
 	if (CVB_GetActiveDatabase() == SourceDB_Unknown)
 		return false;
 
-	char normalizedReason[256];
-	NormalizeBanReason(reason, normalizedReason, sizeof(normalizedReason));
-	return ApplyBanToPlayer(adminClient, targetClient, restrictionMask, durationMinutes, normalizedReason);
+	return ApplyBanToPlayer(adminClient, targetClient, restrictionMask, durationMinutes, reason);
 }
 
 public int Native_RemoveRestriction(Handle plugin, int numParams)

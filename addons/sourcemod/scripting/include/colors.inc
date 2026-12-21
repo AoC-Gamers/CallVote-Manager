@@ -13,7 +13,9 @@
 
 #define CSOURCETV				1 // Enable print for SourceTV
 
-#define MAX_MESSAGE_LENGTH		250
+#if !defined MAX_MESSAGE_LENGTH
+	#define MAX_MESSAGE_LENGTH		250
+#endif
 
 #define MAX_COLORS				12
 
@@ -137,7 +139,7 @@ stock void CPrintToChat(int client, const char[] szMessage, any ...)
 
 	SetGlobalTransTarget(client);
 
-	Format(szBuffer, sizeof(szBuffer), "\x01%s", szMessage);
+	FormatEx(szBuffer, sizeof(szBuffer), "\x01%s", szMessage);
 	VFormat(szCMessage, sizeof(szCMessage), szBuffer, 3);
 
 	int index = CFormat(szCMessage, sizeof(szCMessage));
@@ -284,7 +286,7 @@ stock void CPrintToChatEx(int client, int author, const char[] szMessage, any ..
 
 	SetGlobalTransTarget(client);
 
-	Format(szBuffer, sizeof(szBuffer), "\x01%s", szMessage);
+	FormatEx(szBuffer, sizeof(szBuffer), "\x01%s", szMessage);
 	VFormat(szCMessage, sizeof(szCMessage), szBuffer, 4);
 
 	int index = CFormat(szCMessage, sizeof(szCMessage), author);

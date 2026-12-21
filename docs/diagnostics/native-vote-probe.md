@@ -4,7 +4,7 @@ La primera fase del [diseño del nuevo Core](../voting/core-api-design.md)
 usa DHooks para observar las llamadas del servidor y contrastarlas con los
 eventos y usermessages del mismo tick. La sonda se compila por separado en
 `.build/vote-probe/` con `make build-vote-probe`. Su salida contiene
-`plugins/l4d2_votes_probe.smx` y `gamedata/l4d2_votes_probe.games.txt`.
+`plugins/callvote_core_probe.smx` y `gamedata/callvote_core_probe.games.txt`.
 
 La sonda usa callbacks de observación y queda fuera del ZIP de producto.
 Registra secuencia, tick, fase, referencia del controlador, slot y valores
@@ -20,12 +20,12 @@ La sonda añade una observación tras `ResetData` y registra los ciclos de
 
 | Clave de gamedata | Punto observado | Datos de la traza |
 |---|---|---|
-| `L4D2Votes_TryCreateVote` | Solicitud, entrada y retorno | Iniciador, retorno booleano y estado del controlador. |
-| `L4D2Votes_TryCastVote` | Papeleta, entrada y retorno | Slot, retorno entero y conteos antes y después. |
-| `L4D2Votes_SendVoteFailedMessage` | Rechazo comunicado por el motor | Cliente y motivo numérico. |
-| `L4D2Votes_CancelCurrentVote` | Cancelación, entrada | Estado del controlador cuando el juego inicia la cancelación. |
-| `L4D2Votes_ResetData` | Limpieza, entrada y retorno | Conteo e índice activo a ambos lados del reset. |
-| `L4D2Votes_VoteControllerThink` | Evaluación, entrada y retorno | Estado del voto antes y después de la evaluación. |
+| `CallVoteCore_TryCreateVote` | Solicitud, entrada y retorno | Iniciador, retorno booleano y estado del controlador. |
+| `CallVoteCore_TryCastVote` | Papeleta, entrada y retorno | Slot, retorno entero y conteos antes y después. |
+| `CallVoteCore_SendVoteFailedMessage` | Rechazo comunicado por el motor | Cliente y motivo numérico. |
+| `CallVoteCore_CancelCurrentVote` | Cancelación, entrada | Estado del controlador cuando el juego inicia la cancelación. |
+| `CallVoteCore_ResetData` | Limpieza, entrada y retorno | Conteo e índice activo a ambos lados del reset. |
+| `CallVoteCore_VoteControllerThink` | Evaluación, entrada y retorno | Estado del voto antes y después de la evaluación. |
 
 En una votación de Coop con un cliente sintético, SRCDS emitió
 `VoteStart` y registró el primer sí dentro de `TryCreateVote`. La traza
@@ -41,7 +41,7 @@ indeterminado el resultado del voto anterior.
 ## Comprobación en SRCDS
 
 En el servidor de prueba, copiar la salida a la raíz activa de SourceMod y
-cargar `l4d2_votes_probe`. La consola debe mostrar `hooks=6`. Hacer un voto aceptado, emitir F1/F2 y esperar el resultado.
+cargar `callvote_core_probe`. La consola debe mostrar `hooks=6`. Hacer un voto aceptado, emitir F1/F2 y esperar el resultado.
 Repetir con una solicitud que el motor rechace y con un cambio de capítulo.
 
 - Ordenar por `seq` para ver la papeleta inicial dentro de la solicitud.

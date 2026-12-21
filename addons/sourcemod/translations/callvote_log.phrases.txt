@@ -33,8 +33,8 @@
 	}
 	"UsageTruncateConfirm"
 	{
-		"en"		"Usage: sm_cvs_truncate confirm - This will delete ALL records!"
-		"es"		"Uso: sm_cvs_truncate confirm - ¡Esto eliminará TODOS los registros!"
+		"en"		"Usage: sm_cvl_truncate confirm - This will delete ALL records!"
+		"es"		"Uso: sm_cvl_truncate confirm - ¡Esto eliminará TODOS los registros!"
 	}
 	"WarningDeleteAllRecords"
 	{

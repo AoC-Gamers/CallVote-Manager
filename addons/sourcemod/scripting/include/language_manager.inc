@@ -5,7 +5,9 @@
  * Provides optimized language handling, Valve translation support,
  * and client language detection with automatic fallbacks.
  *
- * Author: lechuga
+ * Author: AoC-gamers
+ * SPDX-FileCopyrightText: 2025 lechuga
+ * SPDX-License-Identifier: GPL-3.0-or-later
  * Version: 1.0.0
  *
  * Features:

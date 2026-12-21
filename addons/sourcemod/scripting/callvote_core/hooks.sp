@@ -44,7 +44,7 @@ static MRESReturn RequestPre(int controller, DHookReturn result, DHookParam para
 	if (!g_Enable.BoolValue)
 		return MRES_Ignored;
 
-	char kind[32], argument[128];
+	char kind[32], argument[CALLVOTE_CORE_ARGUMENT_LENGTH];
 	if (!params.IsNull(2))
 		params.GetString(2, kind, sizeof(kind));
 	if (!params.IsNull(3))
@@ -60,7 +60,7 @@ static MRESReturn RequestPre(int controller, DHookReturn result, DHookParam para
 		return MRES_Ignored;
 
 	g_PendingRequestId = 0;
-	QueueRequestResult(request.id, L4D2VoteRequest_BlockedByPlugin);
+	QueueRequestResult(request.id, CallVoteCoreRequest_BlockedByPlugin);
 	result.Value = false;
 	return MRES_Supercede;
 }
@@ -74,13 +74,13 @@ static MRESReturn RequestPost(int controller, DHookReturn result, DHookParam par
 
 	if (!result.Value)
 	{
-		QueueRequestResult(request.id, L4D2VoteRequest_RejectedByGame);
+		QueueRequestResult(request.id, CallVoteCoreRequest_RejectedByGame);
 		return MRES_Ignored;
 	}
 	int issueIndex = VoteProperty(controller, "m_activeIssueIndex");
 	if (issueIndex < 0)
 	{
-		QueueRequestResult(request.id, L4D2VoteRequest_Unconfirmed);
+		QueueRequestResult(request.id, CallVoteCoreRequest_Unconfirmed);
 		return MRES_Ignored;
 	}
 	VoteContext vote;
@@ -91,7 +91,7 @@ static MRESReturn RequestPost(int controller, DHookReturn result, DHookParam par
 	vote.team = VoteTeam(controller);
 	UpdateTally(vote, controller);
 	g_Votes.PushArray(vote, sizeof(vote));
-	QueueRequestResult(request.id, L4D2VoteRequest_Accepted, vote.id);
+	QueueRequestResult(request.id, CallVoteCoreRequest_Accepted, vote.id);
 	QueueVoteState(VoteNotice_Started, vote);
 
 	VoteNotice ballot;
@@ -131,7 +131,7 @@ static MRESReturn BallotPre(int controller, DHookReturn result, DHookParam param
 	char choice[12];
 	if (!params.IsNull(2))
 		params.GetString(2, choice, sizeof(choice));
-	ballot.result = view_as<int>(StrEqual(choice, "Yes", false) ? L4D2VoteChoice_Yes : L4D2VoteChoice_No);
+	ballot.result = view_as<int>(StrEqual(choice, "Yes", false) ? CallVoteCoreChoice_Yes : CallVoteCoreChoice_No);
 	g_CastCalls.PushArray(ballot, sizeof(ballot));
 	return MRES_Ignored;
 }
@@ -214,23 +214,23 @@ static MRESReturn ThinkPost(int controller)
 static Action ObserveVoteResult(UserMsg id, BfRead message, const int[] recipients, int count, bool reliable, bool init)
 {
 	if (g_ThinkingController != INVALID_ENT_REFERENCE)
-		CloseControllerVote(g_ThinkingController, id == g_VotePass ? L4D2Vote_Passed : L4D2Vote_Failed);
+		CloseControllerVote(g_ThinkingController, id == g_VotePass ? CallVoteCore_Passed : CallVoteCore_Failed);
 	return Plugin_Continue;
 }
 
 static MRESReturn CancelVotePre(int controller)
 {
-	CloseControllerVote(EntIndexToEntRef(controller), L4D2Vote_Cancelled);
+	CloseControllerVote(EntIndexToEntRef(controller), CallVoteCore_Cancelled);
 	return MRES_Ignored;
 }
 
 static MRESReturn ResetVotePre(int controller)
 {
-	CloseControllerVote(EntIndexToEntRef(controller), L4D2Vote_Unknown);
+	CloseControllerVote(EntIndexToEntRef(controller), CallVoteCore_Unknown);
 	return MRES_Ignored;
 }
 
-static void CloseControllerVote(int reference, L4D2VoteResult result)
+static void CloseControllerVote(int reference, CallVoteCoreResult result)
 {
 	int index = FindControllerVote(reference);
 	if (index < 0)

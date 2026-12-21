@@ -62,68 +62,35 @@ void NotifyPlayerRestrictionApplied(int target, int admin, const char[] adminIde
 	CVB_PrintBanApplicationDetails(target, resolvedAdminIdentifier, banTypes, durationText, durationMinutes);
 }
 
-static bool CVB_TryGetLocalizedVoteTypeName(TypeVotes voteType, int client, char[] output, int maxlen)
-{
-	return CallVoteLoc_GetVoteTypeLabel(voteType, client, g_loc, output, maxlen);
-}
-
-static bool CVB_ShouldUseSpanishFallback(int client)
-{
-	if (client < 1 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
-	{
-		return false;
-	}
-
-	return Lang_IsClientSpanish(client);
-}
-
-static void CVB_GetFallbackVoteTypeName(TypeVotes voteType, int client, char[] output, int maxlen)
-{
-	bool useSpanish = CVB_ShouldUseSpanishFallback(client);
-
-	switch (voteType)
-	{
-		case ChangeDifficulty: strcopy(output, maxlen, useSpanish ? "Dificultad" : "Difficulty");
-		case RestartGame: Format(output, maxlen, "%T", "VoteTypeRestart", client);
-		case Kick: strcopy(output, maxlen, useSpanish ? "Expulsion" : "Kick");
-		case ChangeMission: Format(output, maxlen, "%T", "VoteTypeMission", client);
-		case ReturnToLobby: strcopy(output, maxlen, useSpanish ? "Volver al lobby" : "Return to Lobby");
-		case ChangeChapter: strcopy(output, maxlen, useSpanish ? "Capitulo" : "Chapter");
-		case ChangeAllTalk: strcopy(output, maxlen, "AllTalk");
-		default: Format(output, maxlen, "%T", "VoteTypeUnknown", client, view_as<int>(voteType));
-	}
-}
-
 static void CVB_GetVoteTypeName(TypeVotes voteType, int client, char[] output, int maxlen)
 {
-	if (CVB_TryGetLocalizedVoteTypeName(voteType, client, output, maxlen))
+	// Indexed by TypeVotes. Restart and mission use plugin phrases directly.
+	static const char valveKeys[][] = {
+		"#GameUI_Difficulty", "", "#L4D360UI_Kick", "",
+		"#L4D360UI_ReturnToLobby", "#Valve_Chapter", "#L4D360UI_ChangeAllTalk"
+	};
+	static const char phrases[][] = {
+		"VoteTypeDifficulty", "VoteTypeRestart", "VoteTypeKick", "VoteTypeMission",
+		"VoteTypeLobby", "VoteTypeChapter", "VoteTypeAllTalk"
+	};
+
+	int index = view_as<int>(voteType);
+	if (index < 0 || index >= sizeof(phrases) || index >= sizeof(valveKeys))
 	{
+		Format(output, maxlen, "%T", "VoteTypeUnknown", client, index);
 		return;
 	}
 
-	CVB_GetFallbackVoteTypeName(voteType, client, output, maxlen);
-}
+	if (valveKeys[index][0] && g_loc != null && Lang_GetValveTranslation(client, valveKeys[index], output, maxlen, g_loc))
+		return;
 
-static void CVB_AppendRestrictedVoteType(char[] output, int maxlen, TypeVotes voteType, int client)
-{
-	char voteTypeName[64];
-	CVB_GetVoteTypeName(voteType, client, voteTypeName, sizeof(voteTypeName));
-
-	if (output[0] != '\0')
-	{
-		StrCat(output, maxlen, ", ");
-	}
-
-	StrCat(output, maxlen, voteTypeName);
+	Format(output, maxlen, "%T", phrases[index], client);
 }
 
 void ShowVoteBlockedMessage(int client, TypeVotes voteType, PlayerRestrictionInfo restrictionInfo)
 {
 	if (!IsValidClient(client))
 		return;
-
-	char voteTypeName[64];
-	CVB_GetVoteTypeName(voteType, client, voteTypeName, sizeof(voteTypeName));
 
 	char consoleMessage[32];
 	Format(consoleMessage, sizeof(consoleMessage), "%T", "CheckConsoleForDetails", client);
@@ -146,7 +113,11 @@ void ShowVoteBlockedMessage(int client, TypeVotes voteType, PlayerRestrictionInf
 		case ChangeAllTalk:
 			CPrintToChat(client, "%t %t", "Tag", "VoteBlockedAllTalk", hasLoadedBanState ? consoleMessage : "");
 		default:
+		{
+			char voteTypeName[64];
+			CVB_GetVoteTypeName(voteType, client, voteTypeName, sizeof(voteTypeName));
 			CPrintToChat(client, "%t %t", "Tag", "VoteBlockedGeneric", voteTypeName, hasLoadedBanState ? consoleMessage : "");
+		}
 	}
 
 	if (hasLoadedBanState)
@@ -214,38 +185,16 @@ void GetRestrictedVoteTypes(int banType, char[] output, int maxlen, int client)
 {
 	output[0] = '\0';
 
-	if (banType & (1 << 0))
+	char voteTypeName[64];
+	for (int i = 0; i < view_as<int>(TypeVotes_Size); i++)
 	{
-		CVB_AppendRestrictedVoteType(output, maxlen, ChangeDifficulty, client);
-	}
+		TypeVotes voteType = view_as<TypeVotes>(i);
+		if (!(banType & view_as<int>(GetVoteFlag(voteType))))
+			continue;
 
-	if (banType & (1 << 1))
-	{
-		CVB_AppendRestrictedVoteType(output, maxlen, RestartGame, client);
-	}
-
-	if (banType & (1 << 2))
-	{
-		CVB_AppendRestrictedVoteType(output, maxlen, Kick, client);
-	}
-
-	if (banType & (1 << 3))
-	{
-		CVB_AppendRestrictedVoteType(output, maxlen, ChangeMission, client);
-	}
-
-	if (banType & (1 << 4))
-	{
-		CVB_AppendRestrictedVoteType(output, maxlen, ReturnToLobby, client);
-	}
-
-	if (banType & (1 << 5))
-	{
-		CVB_AppendRestrictedVoteType(output, maxlen, ChangeChapter, client);
-	}
-
-	if (banType & (1 << 6))
-	{
-		CVB_AppendRestrictedVoteType(output, maxlen, ChangeAllTalk, client);
+		CVB_GetVoteTypeName(voteType, client, voteTypeName, sizeof(voteTypeName));
+		if (output[0])
+			StrCat(output, maxlen, ", ");
+		StrCat(output, maxlen, voteTypeName);
 	}
 }

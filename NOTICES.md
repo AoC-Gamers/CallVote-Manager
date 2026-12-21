@@ -5,12 +5,12 @@ El código y los aportes originales de lechuga, incluidos sus `.sp` e `.inc` pro
 - `colors.inc` conserva el crédito de Colored Chat Functions para exvel, Popoklopsi, Powerlord y Bara. La licencia de la copia usada en este proyecto queda pendiente de verificar.
 - La versión anterior de `callvote_core.inc` se distribuyó con aviso GPL v3, crédito de AlliedModders y excepción de enlace en su cabecera. `l4d2_commcore.inc` es una interfaz de [L4D2-CommSuite](https://github.com/AoC-Gamers/L4D2-CommSuite).
 - `left4dhooks*.inc` conserva los créditos de Left 4 DHooks Direct y sus predecesores. Las cabeceras indican qué archivos usan GPL v3 o posterior y cuáles declaran GPL v3 con excepción de enlace.
-- `confogl.inc` corresponde al Confogl Team. Su cabecera declara GPL v3 y contiene la excepción de enlace con Source Engine y sus mods.
+- Aviso histórico de la dependencia retirada. `confogl.inc` corresponde al Confogl Team. Su cabecera declara GPL v3 y contiene la excepción de enlace con Source Engine y sus mods.
 - `localizer.inc` conserva el aviso GPL v3 o posterior y el copyright de Stanislav «Dragokas» Polshyn según su cabecera.
 - `builtinvotes.inc` y `builtinvotes_stocks.inc` conservan los avisos GPL v3 y las excepciones de enlace de sus cabeceras.
-- `system2/legacy.inc` y `system2/request.inc` conservan los avisos GPL v3 o posterior y la autoría de David Ordnung.
+- Avisos históricos de la dependencia retirada. `system2/legacy.inc` y `system2/request.inc` conservan los avisos GPL v3 o posterior y la autoría de David Ordnung.
 - `steamidtools.inc` y `steamidtools/` son copias de SteamIDTools. El proyecto de origen ofrece su código propio bajo GPL v3 o posterior. Se conservan los avisos de los includes distribuidos. [SteamIDTools](https://github.com/AoC-Gamers/SteamIDTools#licencia)
-- `campaign_manager.inc` y `language_manager.inc` conservan su atribución a lechuga como bibliotecas compartidas.
+- `campaign_manager.inc` y `language_manager.inc` conservan el copyright de lechuga y la licencia GPL v3 o posterior de [L4D2 Translation Localizer](https://github.com/AoC-Gamers/L4D2-Translation-Localizer/tree/5516cd3bc7c89d43fa54df6474b14f1f58fd0774).
 
 ## Aviso del SDK de SourceMod
 

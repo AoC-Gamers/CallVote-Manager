@@ -11,7 +11,7 @@ enum struct VoteContext
 	int team;
 	int engineReason;
 	TypeVotes type;
-	char argument[128];
+	char argument[CALLVOTE_CORE_ARGUMENT_LENGTH];
 	int yes;
 	int no;
 	int eligible;
@@ -61,7 +61,9 @@ int CaptureVoteAccountId(int client)
 int ResolveVoteClient(int userId, int accountId)
 {
 	int client = GetClientOfUserId(userId);
-	return IsLiveVoteClient(client) && CaptureVoteAccountId(client) == accountId ? client : 0;
+	if (!IsLiveVoteClient(client))
+		return 0;
+	return (IsFakeClient(client) ? 0 : GetSteamAccountID(client)) == accountId ? client : 0;
 }
 
 TypeVotes ReadVoteKind(const char[] name)
@@ -143,7 +145,7 @@ void QueueVoteNotice(VoteNotice notice)
 	}
 }
 
-void QueueRequestResult(int requestId, L4D2VoteRequestResult result, int voteId = 0)
+void QueueRequestResult(int requestId, CallVoteCoreRequestResult result, int voteId = 0)
 {
 	VoteNotice notice;
 	notice.type = VoteNotice_Request;
@@ -153,7 +155,7 @@ void QueueRequestResult(int requestId, L4D2VoteRequestResult result, int voteId 
 	QueueVoteNotice(notice);
 }
 
-void QueueVoteState(VoteNoticeType type, VoteContext context, L4D2VoteResult result = L4D2Vote_Unknown)
+void QueueVoteState(VoteNoticeType type, VoteContext context, CallVoteCoreResult result = CallVoteCore_Unknown)
 {
 	VoteNotice notice;
 	notice.type = type;
@@ -166,7 +168,7 @@ void QueueVoteState(VoteNoticeType type, VoteContext context, L4D2VoteResult res
 	QueueVoteNotice(notice);
 }
 
-void CloseVote(int index, VoteContext vote, L4D2VoteResult result)
+void CloseVote(int index, VoteContext vote, CallVoteCoreResult result)
 {
 	if (vote.closed)
 		return;
@@ -232,21 +234,69 @@ public void DispatchVoteNotices(any unused)
 	g_Dispatching = false;
 }
 
-bool ShouldVetoRequest(int requestId)
+enum struct VotePolicy
 {
+	Handle plugin;
+	Function callback;
+}
+
+ArrayList g_Policies;
+GlobalForward g_PolicyListeners;
+int g_ListenerCount = -1;
+
+// The managed forward tracks registrations. Dispatch individually in plugin order
+// because ET_Hook does not stop on Plugin_Handled or propagate callback errors.
+void RefreshVotePolicies()
+{
+	int count = g_PolicyListeners.FunctionCount;
+	if (count == g_ListenerCount)
+		return;
+
+	g_Policies.Clear();
+	// Avoid reading past the last plugin with PluginIterator.Next() on SourceMod 1.12.
 	Handle plugins = GetPluginIterator();
-	bool veto = false;
-	g_Dispatching = true;
 	while (MorePlugins(plugins))
 	{
-		Handle consumer = ReadPlugin(plugins);
-		if (GetPluginStatus(consumer) != Plugin_Running || consumer == GetMyHandle())
+		VotePolicy policy;
+		policy.plugin = ReadPlugin(plugins);
+		if (policy.plugin == GetMyHandle())
 			continue;
-		Function callback = GetFunctionByName(consumer, "L4D2Votes_OnRequest_Pre");
-		if (callback == INVALID_FUNCTION)
+		PluginStatus status = GetPluginStatus(policy.plugin);
+		if (status != Plugin_Running && status != Plugin_Paused)
+			continue;
+		policy.callback = GetFunctionByName(policy.plugin, "CallVoteCore_OnRequest_Pre");
+		if (policy.callback != INVALID_FUNCTION)
+			g_Policies.PushArray(policy, sizeof(policy));
+	}
+	delete plugins;
+	g_ListenerCount = count;
+}
+
+// A replacement plugin can leave FunctionCount unchanged.
+public void OnNotifyPluginUnloaded(Handle plugin)
+{
+	g_ListenerCount = -1;
+}
+
+public void OnPluginPauseChange(bool paused)
+{
+	g_ListenerCount = -1;
+}
+
+bool ShouldVetoRequest(int requestId)
+{
+	RefreshVotePolicies();
+	bool veto = false;
+	g_Dispatching = true;
+	VotePolicy policy;
+	for (int i = 0; i < g_Policies.Length; i++)
+	{
+		g_Policies.GetArray(i, policy, sizeof(policy));
+		Handle consumer = policy.plugin;
+		if (GetPluginStatus(consumer) != Plugin_Running)
 			continue;
 		Action action = Plugin_Continue;
-		Call_StartFunction(consumer, callback);
+		Call_StartFunction(consumer, policy.callback);
 		Call_PushCell(requestId);
 		int error = Call_Finish(action);
 		if (error != SP_ERROR_NONE)
@@ -262,7 +312,6 @@ bool ShouldVetoRequest(int requestId)
 		}
 	}
 	g_Dispatching = false;
-	delete plugins;
 	return veto;
 }
 
@@ -277,33 +326,43 @@ bool ReadVoteContext(ArrayList source, int id, VoteContext context)
 
 public any Native_GetRequest(Handle plugin, int numParams)
 {
-	VoteContext request;
-	if (!ReadVoteContext(g_Requests, GetNativeCell(1), request))
+	if (numParams != 3 || GetNativeCell(3) != sizeof(CallVoteCoreRequest))
 		return false;
-	SetNativeCellRef(2, ResolveVoteClient(request.callerUserId, request.callerAccountId));
-	SetNativeCellRef(3, request.callerAccountId);
-	SetNativeCellRef(4, request.type);
-	SetNativeCellRef(5, ResolveVoteClient(request.targetUserId, request.targetAccountId));
-	SetNativeCellRef(6, request.targetAccountId);
-	SetNativeString(7, request.argument, GetNativeCell(8), true);
-	SetNativeCellRef(9, request.engineReason);
-	return true;
+
+	VoteContext context;
+	if (!ReadVoteContext(g_Requests, GetNativeCell(1), context))
+		return false;
+
+	CallVoteCoreRequest request;
+	request.caller = ResolveVoteClient(context.callerUserId, context.callerAccountId);
+	request.callerAccountId = context.callerAccountId;
+	request.type = context.type;
+	request.target = ResolveVoteClient(context.targetUserId, context.targetAccountId);
+	request.targetAccountId = context.targetAccountId;
+	strcopy(request.argument, sizeof(request.argument), context.argument);
+	request.engineReason = context.engineReason;
+	return SetNativeArray(2, request, sizeof(request)) == SP_ERROR_NONE;
 }
 
 public any Native_GetVote(Handle plugin, int numParams)
 {
-	VoteContext vote;
-	if (!ReadVoteContext(g_Votes, GetNativeCell(1), vote))
+	if (numParams != 3 || GetNativeCell(3) != sizeof(CallVoteCoreInfo))
 		return false;
-	SetNativeCellRef(2, vote.requestId);
-	SetNativeCellRef(3, ResolveVoteClient(vote.callerUserId, vote.callerAccountId));
-	SetNativeCellRef(4, vote.callerAccountId);
-	SetNativeCellRef(5, vote.type);
-	SetNativeCellRef(6, ResolveVoteClient(vote.targetUserId, vote.targetAccountId));
-	SetNativeCellRef(7, vote.targetAccountId);
-	SetNativeString(8, vote.argument, GetNativeCell(9), true);
-	SetNativeCellRef(10, vote.team);
-	return true;
+
+	VoteContext context;
+	if (!ReadVoteContext(g_Votes, GetNativeCell(1), context))
+		return false;
+
+	CallVoteCoreInfo vote;
+	vote.requestId = context.requestId;
+	vote.caller = ResolveVoteClient(context.callerUserId, context.callerAccountId);
+	vote.callerAccountId = context.callerAccountId;
+	vote.type = context.type;
+	vote.target = ResolveVoteClient(context.targetUserId, context.targetAccountId);
+	vote.targetAccountId = context.targetAccountId;
+	strcopy(vote.argument, sizeof(vote.argument), context.argument);
+	vote.team = context.team;
+	return SetNativeArray(2, vote, sizeof(vote)) == SP_ERROR_NONE;
 }
 
 public any Native_GetTally(Handle plugin, int numParams)

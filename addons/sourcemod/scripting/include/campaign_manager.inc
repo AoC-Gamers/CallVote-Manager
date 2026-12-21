@@ -5,7 +5,9 @@
  * Provides localized campaign/chapter names, map code processing,
  * and Valve translation integration for missions and chapters.
  *
- * Author: lechuga
+ * Author: AoC-gamers
+ * SPDX-FileCopyrightText: 2025 lechuga
+ * SPDX-License-Identifier: GPL-3.0-or-later
  * Version: 2.0.0
  *
  * Dependencies:

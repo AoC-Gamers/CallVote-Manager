@@ -10,6 +10,10 @@
 
 - El código propio de lechuga se ofrece bajo GPL-3.0-only. El ZIP incluye el texto de la licencia y los avisos de terceros.
 
+### Corregido
+
+- Manager 2.2.4 libera los recursos de Localizer al descargarse aunque no haya esperado la señal de otro plugin o ya la haya recibido.
+
 ### Cambiado
 
 - La biblioteca pasa de `l4d2_votes` a `callvote_core`. Los nativos y forwards usan `CallVoteCore_*`. Recompila todos los consumidores, instala el nuevo `callvote_core.games.txt` y cambia `sm_l4d2_votes_enable` por `sm_callvote_core_enable` en los CFG. Consulta la [migración del Core](docs/voting/README.md#instalación-coordinada).

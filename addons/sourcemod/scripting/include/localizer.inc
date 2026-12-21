@@ -96,6 +96,7 @@ bool			g_bLcDecodeInProgress,
 				g_bLcIndexChanged,
 				g_bLcReady,
 				g_bLcClosing,
+				g_bLcStateHooked,
 				g_bLcProfiler,
 				g_bLcSkipRareFiles;
 int				g_iLcServerLanguage,
@@ -665,10 +666,7 @@ methodmap Localizer < Handle
 		g_bLcClosing = true;
 		g_bLcReady = false;
 		g_bLcDecodeInProgress = false;
-		if( g_hCvarLcState )
-		{
-			g_hCvarLcState.RemoveChangeHook(Loc_StateChanged);
-		}
+		Loc_StopWaiting();
 		for( int i = 0; i < sizeof(g_hMapLcPhrase); i++ ) {
 			if( g_hMapLcPhrase[i] != null)
 			{
@@ -684,8 +682,6 @@ methodmap Localizer < Handle
 		g_hLcStackEncoded = null;
 		delete g_hLcStackCache;
 		g_hLcStackCache = null;
-		delete g_hTimerLcState;
-		g_hTimerLcState = null;
 		delete g_hLcProf;
 		g_hLcProf = null;
 		delete g_hLcBatchTx;
@@ -791,7 +787,11 @@ void Loc_Init(LC_INSTALL_MODE install_mode, bool skip_rare_files)
 			if( g_bLcProfiler )
 				PrintToServer("[Localizer] [h:%i] Pausing execution", GetMyHandle());
 			
-			g_hCvarLcState.AddChangeHook(Loc_StateChanged);
+			if( !g_bLcStateHooked )
+			{
+				g_hCvarLcState.AddChangeHook(Loc_StateChanged);
+				g_bLcStateHooked = true;
+			}
 			Loc_SetStateWatchDog();
 		}
 		else {
@@ -884,13 +884,22 @@ void Loc_ShowConsumer(int client)
 	ReplyToCommand(client, "%s | Install mode: %s | API Version: %s", name, Loc_InstallMode_ToString(), LOCALIZER_VERSION);
 }
 
+void Loc_StopWaiting()
+{
+	delete g_hTimerLcState;
+	// Only consumers waiting for another plugin subscribe to the shared ConVar.
+	if( g_bLcStateHooked )
+	{
+		g_hCvarLcState.RemoveChangeHook(Loc_StateChanged);
+		g_bLcStateHooked = false;
+	}
+}
+
 public void Loc_StateChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
 	if( g_bLcClosing )
 	{
-		delete g_hTimerLcState;
-		g_hTimerLcState = null;
-		convar.RemoveChangeHook(Loc_StateChanged);
+		Loc_StopWaiting();
 		return;
 	}
 	if( view_as<LC_OP_STATE>(convar.IntValue) == LC_OP_STATE_SIGNAL )
@@ -898,8 +907,7 @@ public void Loc_StateChanged(ConVar convar, const char[] oldValue, const char[] 
 		if( g_bLcProfiler )
 			PrintToServer("[Localizer] [h:%i] Received signal => continue execution", GetMyHandle());
 		
-		delete g_hTimerLcState;
-		g_hCvarLcState.RemoveChangeHook(Loc_StateChanged);
+		Loc_StopWaiting();
 		convar.SetInt(view_as<int>(LC_OP_STATE_WAIT));		// pause the next plugin in chain
 		Loc_StartProcessing();
 	}

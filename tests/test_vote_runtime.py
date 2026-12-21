@@ -413,3 +413,32 @@ public int main() {
 }
 """
         self.run_vm(source)
+
+    def test_localizer_only_removes_its_active_hook(self):
+        localizer = (SRC / 'include/localizer.inc').read_text()
+        source = """
+#include <sourcemod>
+bool g_bLcStateHooked;
+int removals;
+Handle g_hTimerLcState;
+methodmap TestState {
+    public void RemoveChangeHook(ConVarChanged callback) { removals++; }
+}
+TestState g_hCvarLcState;
+public void Loc_StateChanged(ConVar convar, const char[] oldValue, const char[] newValue) {}
+"""
+        source += function(localizer, 'Loc_StopWaiting')
+        source += """
+public int main() {
+    g_hCvarLcState = view_as<TestState>(1);
+    Loc_StopWaiting();
+    if (removals != 0) return 1;
+    g_bLcStateHooked = true;
+    Loc_StopWaiting();
+    if (removals != 1 || g_bLcStateHooked) return 2;
+    Loc_StopWaiting();
+    if (removals != 1) return 3;
+    return 0;
+}
+"""
+        self.run_vm(source)

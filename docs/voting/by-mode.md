@@ -48,5 +48,4 @@ tambien depende de ConVars, argumento, objetivo, equipo, cooldown y reglas del m
 ## Referencias
 
 - [Contrato del Core](README.md) y [procedimiento de diagnostico](../diagnostics/README.md).
-- [Eventos de L4D2](../l4d2_game_events.json).
 - [Left 4 Voting 2](https://wiki.alliedmods.net/Left_4_Voting_2): protocolo de votacion.

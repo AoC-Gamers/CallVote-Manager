@@ -103,3 +103,13 @@ un formato distinto de `mayor.menor`.
 GitHub Actions prepara el host, ejecuta las fases de Make y guarda el ZIP como artefacto. El job `publish-channel` toma ese ZIP y publica desde `main` o `develop` con permisos de escritura. Las pull requests generan artefactos temporales.
 
 El [workflow de releases versionadas](../../.github/workflows/release.yml) conserva el prefijo de tags y los nombres de ZIP del proyecto.
+
+## Caché local de SourceMod en Linux
+
+`make deps-smx` comparte los paquetes por SHA-256 en
+`${XDG_CACHE_HOME:-$HOME/.cache}/sourcemod`.
+Cada preparación consulta el origen de la rama móvil. Si el servidor confirma el ETag y el SHA-256 local coincide, se reutiliza la descarga. Cada proyecto recibe una copia privada de los compiladores y los includes en la ruta habitual.
+
+Para cambiar de ubicación, define `SMX_CACHE_DIR` con una ruta absoluta
+externa al proyecto. Usa `make deps-smx SMX_CACHE_DIR=off` para seguir
+el flujo anterior. La caché local no participa en CI.

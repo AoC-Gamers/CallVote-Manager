@@ -64,4 +64,6 @@
 
 ### Desarrollo
 
+- En Linux local, `make deps-smx` reutiliza paquetes de SourceMod de la caché compartida si el servidor confirma el ETag y el SHA-256 local coincide. Cada proyecto conserva su propia copia de los compiladores y los includes.
+
 - El ZIP instalable se valida mediante Make y excluye los diagnósticos y los manifiestos del build.
